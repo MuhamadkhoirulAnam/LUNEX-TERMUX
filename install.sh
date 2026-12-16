@@ -3,7 +3,7 @@
 
 set -e
 
-REPO="https://github.com/USERNAME/LUNEX-TERMUX.git"
+REPO="https://github.com/MuhamadkhoirulAnam/LUNEX-TERMUX.git"
 LUNEX_HOME="$HOME/.local/share/lunex"
 REPO_DIR="$LUNEX_HOME/repo"
 CONFIG_DIR="$HOME/.config/lunex"
