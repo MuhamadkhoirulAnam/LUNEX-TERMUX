@@ -1,48 +1,83 @@
-
 #!/data/data/com.termux/files/usr/bin/bash
 
-set -e
+set -Eeuo pipefail
 
-REPO="https://raw.githubusercontent.com/MuhamadkhoirulAnam/LUNEX-TERMUX/main"
-LUNEX_HOME="$HOME/.local/share/lunex"
+REPO="MuhamadkhoirulAnam/LUNEX-TERMUX"
+BRANCH="main"
+
+APP_DIR="$HOME/.local/share/lunex/app"
 CONFIG_DIR="$HOME/.config/lunex"
+DATA_DIR="$HOME/.local/share/lunex"
+BIN_DIR="$PREFIX/bin"
 
-echo "Installing LUNEX Terminal..."
+ARCHIVE_URL="https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH"
 
-pkg update -y
-pkg install curl -y
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
 
-mkdir -p "$LUNEX_HOME/bin" "$CONFIG_DIR"
+echo "======================================"
+echo "       LUNEX TERMINAL INSTALLER"
+echo "======================================"
 
-curl -fsSL "$REPO/bin/lunex" \
-  -o "$LUNEX_HOME/bin/lunex"
-
-curl -fsSL "$REPO/config/lunex.bash" \
-  -o "$CONFIG_DIR/lunex.bash"
-
-curl -fsSL "$REPO/assets/banner.txt" \
-  -o "$CONFIG_DIR/banner.txt"
-
-chmod +x "$LUNEX_HOME/bin/lunex"
-
-mkdir -p "$PREFIX/bin"
-
-cat > "$PREFIX/bin/lunex" <<'EOF'
-#!/data/data/com.termux/files/usr/bin/bash
-exec "$HOME/.local/share/lunex/bin/lunex" "$@"
-EOF
-
-chmod +x "$PREFIX/bin/lunex"
-
-BASHRC="$HOME/.bashrc"
-
-if ! grep -Fq '# LUNEX TERMINAL CONFIG' "$BASHRC" 2>/dev/null; then
-cat >> "$BASHRC" <<'EOF'
-
-# LUNEX TERMINAL CONFIG
-[ -f "$HOME/.config/lunex/lunex.bash" ] && source "$HOME/.config/lunex/lunex.bash"
-EOF
+if [[ -z "${PREFIX:-}" || ! -d "$PREFIX" ]]; then
+    echo "This installer requires Termux."
+    exit 1
 fi
 
-echo "LUNEX Terminal installed successfully!"
+echo "[1/5] Checking dependencies..."
+
+pkg install curl tar -y
+
+echo "[2/5] Downloading LUNEX source..."
+
+curl -fL --retry 3 "$ARCHIVE_URL" \
+    -o "$TMP/lunex.tar.gz"
+
+echo "[3/5] Extracting source..."
+
+tar -xzf "$TMP/lunex.tar.gz" -C "$TMP"
+
+SOURCE_DIR="$TMP/LUNEX-TERMUX-$BRANCH"
+
+if [[ ! -f "$SOURCE_DIR/bin/lunex" ]]; then
+    echo "Invalid LUNEX source archive."
+    exit 1
+fi
+
+echo "[4/5] Installing files..."
+
+mkdir -p "$APP_DIR" "$CONFIG_DIR" "$DATA_DIR"
+
+rm -rf "$APP_DIR"
+mkdir -p "$APP_DIR"
+
+cp -a "$SOURCE_DIR/." "$APP_DIR/"
+
+chmod +x "$APP_DIR/bin/lunex"
+chmod +x "$APP_DIR/scripts/"*.sh
+
+if [[ ! -f "$CONFIG_DIR/default.conf" ]]; then
+    cp "$APP_DIR/config/default.conf" "$CONFIG_DIR/default.conf"
+fi
+
+echo "[5/5] Registering command..."
+
+mkdir -p "$BIN_DIR"
+
+cat > "$BIN_DIR/lunex" <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+
+exec "$HOME/.local/share/lunex/app/bin/lunex" "$@"
+EOF
+
+chmod 755 "$BIN_DIR/lunex"
+
+echo
+echo "======================================"
+echo " LUNEX TERMINAL INSTALLED SUCCESSFULLY"
+echo "======================================"
+echo
+echo "Version : 1.0.0"
+echo "Command : lunex"
+echo
 echo "Run: lunex"
