@@ -2,15 +2,19 @@
 
 set -e
 
-echo "Menghapus LUNEX Terminal..."
+echo "LUNEX Terminal Uninstaller"
+echo
 
-rm -f "$PREFIX/bin/lunex"
-rm -rf "$HOME/.config/lunex"
-rm -rf "$HOME/.local/share/lunex"
+read -r -p "Remove LUNEX Terminal? [y/N]: " answer
 
-if [ -f "$HOME/.bashrc" ]; then
-    sed -i '/# LUNEX TERMINAL CONFIG/,+1d' "$HOME/.bashrc"
+if [[ ! "$answer" =~ ^[Yy]$ ]]; then
+    echo "Cancelled."
+    exit 0
 fi
 
-echo "LUNEX Terminal berhasil dihapus."
-echo "Package dan file pribadi tetap aman."
+rm -f "$PREFIX/bin/lunex"
+rm -rf "$HOME/.local/share/lunex/app"
+
+echo
+echo "LUNEX application removed."
+echo "Your configuration and personal data were preserved."
