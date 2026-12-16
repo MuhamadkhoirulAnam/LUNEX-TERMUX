@@ -17,3 +17,7 @@ LUNEX_BRANCH="main"
 
 export LUNEX_VERSION LUNEX_NAME LUNEX_ROOT
 export LUNEX_CONFIG LUNEX_DATA LUNEX_CACHE LUNEX_BACKUP
+
+if [[ -f "$LUNEX_CONFIG/default.conf" ]]; then
+    source "$LUNEX_CONFIG/default.conf"
+fi
