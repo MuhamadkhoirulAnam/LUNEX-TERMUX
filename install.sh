@@ -1,10 +1,10 @@
-
 #!/data/data/com.termux/files/usr/bin/bash
 
 set -Eeuo pipefail
 
 # ======================================================
 # LUNEX TERMINAL INSTALLER
+# Hybrid TUI + CLI
 # ======================================================
 
 REPO="MuhamadkhoirulAnam/LUNEX-TERMUX"
@@ -21,22 +21,45 @@ ARCHIVE_URL="https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH"
 TMP=""
 STAGE_DIR=""
 BACKUP_DIR=""
+INSTALL_OK=0
+
+# ======================================================
+# CLEANUP AND ROLLBACK
+# ======================================================
 
 cleanup() {
+    local exit_code=$?
+
+    if [[ "$INSTALL_OK" -ne 1 && -n "$BACKUP_DIR" && -d "$BACKUP_DIR" ]]; then
+        echo
+        echo "[ROLLBACK] Restoring previous installation..."
+
+        rm -rf "$APP_DIR"
+
+        if mv "$BACKUP_DIR" "$APP_DIR"; then
+            echo "[ROLLBACK] Previous installation restored."
+        else
+            echo "[ERROR] Backup remains at: $BACKUP_DIR"
+        fi
+    fi
+
     [[ -n "$TMP" && -d "$TMP" ]] && rm -rf "$TMP"
     [[ -n "$STAGE_DIR" && -d "$STAGE_DIR" ]] && rm -rf "$STAGE_DIR"
+
+    return "$exit_code"
 }
 
 trap cleanup EXIT
 
 error() {
     echo
-    echo "[ERROR] $1"
+    echo "[ERROR] $1" >&2
     exit 1
 }
 
 banner() {
     clear 2>/dev/null || true
+
     echo "======================================"
     echo "       LUNEX TERMINAL INSTALLER"
     echo "======================================"
@@ -44,7 +67,7 @@ banner() {
 }
 
 # ======================================================
-# CHECK ENVIRONMENT
+# ENVIRONMENT CHECK
 # ======================================================
 
 banner
@@ -84,7 +107,7 @@ curl -fL \
     --connect-timeout 20 \
     "$ARCHIVE_URL" \
     -o "$TMP/lunex.tar.gz" \
-    || error "Gagal mengunduh source dari GitHub."
+    || error "Gagal mengunduh source GitHub."
 
 [[ -s "$TMP/lunex.tar.gz" ]] || error "File download kosong."
 
@@ -101,11 +124,13 @@ tar -xzf "$TMP/lunex.tar.gz" -C "$TMP/extracted" \
 
 BIN_FILE="$(find "$TMP/extracted" -type f -path '*/bin/lunex' -print -quit)"
 
-[[ -n "$BIN_FILE" ]] || error "Source tidak valid: bin/lunex tidak ditemukan."
+[[ -n "$BIN_FILE" ]] || error "bin/lunex tidak ditemukan."
 
 SOURCE_DIR="$(dirname "$(dirname "$BIN_FILE")")"
 
-# Validate required files
+# ======================================================
+# VALIDATE SOURCE
+# ======================================================
 
 REQUIRED_FILES=(
     "bin/lunex"
@@ -113,17 +138,31 @@ REQUIRED_FILES=(
     "core/ui.sh"
     "core/helpers.sh"
     "core/router.sh"
+    "modules/dashboard/dashboard.sh"
+    "modules/system/system.sh"
+    "modules/hosting/hosting.sh"
 )
 
 for file in "${REQUIRED_FILES[@]}"; do
-    [[ -f "$SOURCE_DIR/$file" ]] || error "File source tidak ditemukan: $file"
+    [[ -f "$SOURCE_DIR/$file" ]] \
+        || error "Source tidak lengkap: $file"
 done
+
+# ======================================================
+# CHECK SHELL SYNTAX
+# ======================================================
+
+echo "[4/6] Checking source syntax..."
+
+while IFS= read -r -d '' file; do
+    bash -n "$file" || error "Syntax error: $file"
+done < <(find "$SOURCE_DIR" -type f -name '*.sh' -print0)
+
+echo "[SUCCESS] Source validation passed."
 
 # ======================================================
 # PREPARE INSTALLATION
 # ======================================================
-
-echo "[4/6] Preparing installation..."
 
 STAGE_DIR="$DATA_DIR/.lunex-install-$$"
 
@@ -135,11 +174,9 @@ cp -a "$SOURCE_DIR/." "$STAGE_DIR/" \
 
 chmod 755 "$STAGE_DIR/bin/lunex"
 
-if [[ -d "$STAGE_DIR/scripts" ]]; then
-    while IFS= read -r -d '' file; do
-        chmod 755 "$file"
-    done < <(find "$STAGE_DIR/scripts" -maxdepth 1 -type f -name '*.sh' -print0)
-fi
+while IFS= read -r -d '' file; do
+    chmod 755 "$file"
+done < <(find "$STAGE_DIR/scripts" -maxdepth 1 -type f -name '*.sh' -print0 2>/dev/null || true)
 
 # ======================================================
 # BACKUP AND REPLACE
@@ -154,17 +191,15 @@ if [[ -d "$APP_DIR" ]]; then
         || error "Gagal membuat backup aplikasi lama."
 fi
 
-if ! mv "$STAGE_DIR" "$APP_DIR"; then
-    if [[ -n "$BACKUP_DIR" && -d "$BACKUP_DIR" ]]; then
-        mv "$BACKUP_DIR" "$APP_DIR" || true
-    fi
-
-    error "Instalasi gagal. Backup lama dipertahankan."
-fi
+mv "$STAGE_DIR" "$APP_DIR" \
+    || error "Gagal memasang aplikasi baru."
 
 STAGE_DIR=""
 
-# Preserve existing configuration.
+# ======================================================
+# PRESERVE CONFIGURATION
+# ======================================================
+
 if [[ ! -f "$CONFIG_DIR/default.conf" && -f "$APP_DIR/config/default.conf" ]]; then
     cp "$APP_DIR/config/default.conf" "$CONFIG_DIR/default.conf" \
         || error "Gagal membuat konfigurasi awal."
@@ -188,11 +223,11 @@ APP="$HOME/.local/share/lunex/app/bin/lunex"
 
 if [[ ! -f "$APP" ]]; then
     echo "LUNEX ERROR: Application not found."
-    echo "Run the LUNEX installer again."
+    echo "Please reinstall LUNEX Terminal."
     exit 1
 fi
 
-exec "$APP" "$@"
+exec bash "$APP" "$@"
 EOF
 
     chmod 755 "$temporary"
@@ -203,8 +238,10 @@ create_launcher "lunex"
 create_launcher "lx"
 
 # ======================================================
-# COMPLETE
+# INSTALLATION COMPLETE
 # ======================================================
+
+INSTALL_OK=1
 
 echo
 echo "======================================"
@@ -220,12 +257,15 @@ echo "  lx"
 echo
 echo "Examples:"
 echo "  lx"
-echo "  lx info"
-echo "  lx m"
+echo "  lx dashboard"
+echo "  lx hosting"
+echo "  lx hosting start"
+echo "  lx monitor"
+echo "  lx update"
 echo "  lx help"
 echo
 
-if [[ -n "$BACKUP_DIR" ]]; then
+if [[ -n "$BACKUP_DIR" && -d "$BACKUP_DIR" ]]; then
     echo "Previous installation backup:"
     echo "$BACKUP_DIR"
     echo
