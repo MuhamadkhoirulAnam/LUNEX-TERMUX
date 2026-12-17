@@ -1,3 +1,4 @@
+
 <div align="center">
 
 # LUNEX TERMINAL
@@ -61,16 +62,6 @@ LUNEX works directly inside your existing Termux installation.
 - Cloudflare Tunnel integration
 - Hosting monitoring
 
-### Font Manager
-- Custom Termux font installation
-- JetBrains Mono
-- Fira Code
-- Cascadia Code
-- Ubuntu Mono
-- Font preview
-- Backup and restore
-- Reset to default font
-
 ### System Utilities
 - Package management
 - Storage access
@@ -133,20 +124,9 @@ lx
 | `lx up` | Update LUNEX |
 | `lx help` | Command reference |
 
-### Font Manager
-
-| Command | Description |
-|---|---|
-| `lx font` | Open Font Manager |
-| `lx font list` | List available fonts |
-| `lx font set jetbrains` | Install JetBrains Mono |
-| `lx font set fira` | Install Fira Code |
-| `lx font set cascadia` | Install Cascadia Code |
-| `lx font set ubuntu` | Install Ubuntu Mono |
-| `lx font restore` | Restore font backup |
-| `lx font reset` | Reset custom font |
-
 ### Hosting Commands
+
+**Planned Commands**
 
 | Command | Description |
 |---|---|
@@ -166,12 +146,6 @@ Configuration directory:
 
 ```text
 ~/.config/lunex/
-```
-
-Termux font configuration:
-
-```text
-~/.termux/font.ttf
 ```
 
 Application directory:
@@ -231,7 +205,6 @@ LUNEX-TERMUX/
 │   ├── packages/
 │   ├── network/
 │   ├── doctor/
-│   ├── font/
 │   ├── hosting/
 │   ├── server/
 │   ├── database/
@@ -253,7 +226,6 @@ LUNEX-TERMUX/
 - [x] Termux compatibility
 - [x] Hybrid TUI + CLI architecture
 - [x] Short command system design
-- [x] Font Manager implementation draft
 - [ ] Dashboard improvements
 - [ ] Hosting Center
 - [ ] Server Manager
