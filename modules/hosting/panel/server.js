@@ -22,7 +22,7 @@ const COMMANDS_DIR = path.join(DATA_DIR, 'commands');
 
 const HOST = '127.0.0.1';
 const PORT = 8080;
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 
 const MAX_BODY = 1024 * 1024;
 const MAX_FILE = 512 * 1024;
@@ -78,6 +78,14 @@ function instanceFile(id, extension) {
     return path.join(INSTANCES_DIR, `${id}.${extension}`);
 }
 
+function readJSONFile(file, fallback) {
+    try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+        return fallback;
+    }
+}
+
 function getInstance(id) {
     if (!safeId(id)) return null;
 
@@ -107,16 +115,11 @@ function getInstance(id) {
         entry: readFile(instanceFile(id, 'entry')),
         startupCommand: readFile(instanceFile(id, 'startup-command')),
         installCommand: readFile(instanceFile(id, 'install-command')),
-        environment: readJSONFile(instanceFile(id, 'environment.json'), {})
+        environment: readJSONFile(
+            instanceFile(id, 'environment.json'),
+            {}
+        )
     };
-}
-
-function readJSONFile(file, fallback) {
-    try {
-        return JSON.parse(fs.readFileSync(file, 'utf8'));
-    } catch {
-        return fallback;
-    }
 }
 
 function isRunning(id) {
@@ -243,13 +246,90 @@ function runHosting(action, args = []) {
         {
             encoding: 'utf8',
             timeout: 30000,
+            maxBuffer: MAX_COMMAND_OUTPUT,
             env: process.env
         }
     );
 
     return {
-        success: result.status === 0,
-        output: (result.stdout || '') + (result.stderr || ''),
+        success: result.status === 0 && !result.error,
+        output: (
+            (result.stdout || '') +
+            (result.stderr || '')
+        ).slice(0, MAX_COMMAND_OUTPUT),
+        error: result.error ? result.error.message : ''
+    };
+}
+
+// ==========================================================
+// INSTALL COMMAND
+// ==========================================================
+
+function runInstall(id) {
+    if (!safeId(id)) {
+        return {
+            success: false,
+            output: 'Invalid server ID.'
+        };
+    }
+
+    const instance = getInstance(id);
+
+    if (!instance) {
+        return {
+            success: false,
+            output: 'Server not found.'
+        };
+    }
+
+    if (isRunning(id)) {
+        return {
+            success: false,
+            output: 'Stop the server before running the install command.'
+        };
+    }
+
+    if (!instance.installCommand) {
+        return {
+            success: false,
+            output: 'No Install Command configured.'
+        };
+    }
+
+    if (!fs.existsSync(HOSTING_FILE)) {
+        return {
+            success: false,
+            output: 'Hosting script not found.'
+        };
+    }
+
+    const result = spawnSync(
+        'bash',
+        [
+            '-c',
+            'source "$1" || exit 1; hosting_install "$2"',
+            'lunex-install',
+            HOSTING_FILE,
+            id
+        ],
+        {
+            encoding: 'utf8',
+            timeout: COMMAND_TIMEOUT,
+            maxBuffer: MAX_COMMAND_OUTPUT,
+            env: process.env
+        }
+    );
+
+    const output = (
+        (result.stdout || '') +
+        (result.stderr || '')
+    ).slice(0, MAX_COMMAND_OUTPUT);
+
+    return {
+        success: !result.error && result.status === 0,
+        id,
+        output: output || '(No output)',
+        exitCode: result.status,
         error: result.error ? result.error.message : ''
     };
 }
@@ -523,7 +603,6 @@ function runCustomCommand(id, commandId) {
         throw new Error('Server directory does not exist.');
     }
 
-    // Commands execute with the permissions of the Termux user.
     const result = spawnSync(
         'bash',
         ['-c', command.command],
@@ -1854,6 +1933,21 @@ async function handleAPI(req, res, url) {
         );
     }
 
+    // RUN INSTALL COMMAND
+    match = pathname.match(
+        /^\/api\/install\/([a-zA-Z0-9_-]+)$/
+    );
+
+    if (match) {
+        const result = runInstall(match[1]);
+
+        return sendJSON(
+            res,
+            result.success ? 200 : 400,
+            result
+        );
+    }
+
     // START SERVER
     if (pathname === '/api/start') {
         // START EXISTING SERVER
@@ -1898,7 +1992,6 @@ async function handleAPI(req, res, url) {
             throw new Error('Invalid port.');
         }
 
-        // Automatically create missing directories.
         const directory = createServerDirectory(
             body.directory || HOME_DIR
         );
