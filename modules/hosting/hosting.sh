@@ -81,7 +81,8 @@ hosting_cleanup() {
         "$HOSTING_INSTANCES/$id.port" \
         "$HOSTING_INSTANCES/$id.type" \
         "$HOSTING_INSTANCES/$id.directory" \
-        "$HOSTING_INSTANCES/$id.entry"
+        "$HOSTING_INSTANCES/$id.entry" \
+        "$HOSTING_INSTANCES/$id.stdin"
 }
 
 hosting_error() {
@@ -90,6 +91,7 @@ hosting_error() {
     else
         echo "[ERROR] $1"
     fi
+
     return 1
 }
 
@@ -134,6 +136,7 @@ hosting_open_url() {
 
     echo "[WARNING] Browser tidak dapat dibuka otomatis."
     echo "Buka manual: $url"
+
     return 1
 }
 
@@ -166,6 +169,7 @@ hosting_start() {
     local id="${type}-${port}"
     local log_file="$HOSTING_LOGS/$id.log"
     local pid_file="$HOSTING_INSTANCES/$id.pid"
+    local input_file="$HOSTING_INSTANCES/$id.stdin"
     local signature=""
     local -a server_command
 
@@ -221,18 +225,30 @@ hosting_start() {
             ;;
     esac
 
+    # Create log and console input channel.
     : > "$log_file"
 
+    rm -f "$input_file"
+
+    if ! mkfifo "$input_file"; then
+        hosting_error "Gagal membuat saluran Console."
+        return 1
+    fi
+
+    # Start server with FIFO as stdin.
     (
         cd "$directory" || exit 1
+
+        # Keep FIFO open read/write during process initialization.
+        exec 3<> "$input_file"
 
         if [[ "$type" == "node" ]]; then
             nohup env PORT="$port" HOST="0.0.0.0" \
                 "${server_command[@]}" \
-                >> "$log_file" 2>&1 </dev/null &
+                >> "$log_file" 2>&1 < "$input_file" &
         else
             nohup "${server_command[@]}" \
-                >> "$log_file" 2>&1 </dev/null &
+                >> "$log_file" 2>&1 < "$input_file" &
         fi
 
         echo "$!" > "$pid_file"
@@ -266,6 +282,7 @@ hosting_start() {
         fi
 
         hosting_cleanup "$id"
+
         hosting_error "Server gagal berjalan. Periksa log: $log_file"
         return 1
     fi
@@ -535,6 +552,7 @@ hosting_panel_start() {
         rm -f "$pid_file"
 
         hosting_error "LUNEX Hosting Panel gagal dijalankan."
+
         echo
         echo "Periksa log:"
         echo "$log_file"
@@ -637,6 +655,7 @@ hosting_panel_restart() {
 
 hosting_panel_logs() {
     local log_file
+
     log_file="$(hosting_panel_log_file)"
 
     if [[ ! -f "$log_file" ]]; then
@@ -686,6 +705,7 @@ hosting_panel() {
 
         *)
             hosting_error "Aksi panel tidak dikenal: $action"
+
             echo
             echo "Penggunaan:"
             echo "  lx hosting panel"
@@ -694,6 +714,7 @@ hosting_panel() {
             echo "  lx hosting panel restart"
             echo "  lx hosting panel logs"
             echo "  lx hosting panel open"
+
             return 1
             ;;
     esac
@@ -869,8 +890,10 @@ hosting_command() {
 
         *)
             hosting_error "Perintah Hosting tidak dikenal: $action"
+
             echo
             echo "Gunakan: lx hosting [start|stop|restart|list|logs|panel|help]"
+
             return 1
             ;;
     esac
