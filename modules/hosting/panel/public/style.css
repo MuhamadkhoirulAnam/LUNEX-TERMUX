@@ -16,6 +16,13 @@
     box-sizing: border-box;
 }
 
+html,
+body {
+    width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+}
+
 body {
     margin: 0;
     background: var(--bg);
@@ -115,6 +122,7 @@ button {
     margin-left: 235px;
     padding: 32px;
     min-height: 100vh;
+    min-width: 0;
 }
 
 .topbar,
@@ -205,6 +213,7 @@ p {
     border: 1px solid var(--border);
     border-radius: 11px;
     background: var(--panel);
+    min-width: 0;
 }
 
 .server-top,
@@ -272,6 +281,8 @@ p {
     padding: 16px;
     background: #000a;
     z-index: 5;
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .modal[hidden],
@@ -281,6 +292,8 @@ section[hidden] {
 
 .modal-content {
     width: min(100%, 440px);
+    min-width: 0;
+    max-width: 100%;
     padding: 23px;
     border: 1px solid var(--border);
     border-radius: 14px;
@@ -308,6 +321,7 @@ label {
 input,
 select {
     width: 100%;
+    min-width: 0;
     padding: 12px;
     color: white;
     background: var(--bg);
@@ -322,11 +336,33 @@ select {
 
 .console-modal {
     width: min(100%, 750px);
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* CONSOLE LOG FIX */
+
+#console-panel {
+    overflow-x: hidden;
+}
+
+#console-panel .modal-content,
+.modal-content.console-modal {
+    width: 100%;
+    max-width: 750px;
+    min-width: 0;
+    overflow-x: hidden;
 }
 
 #console-output {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     height: 350px;
-    overflow: auto;
+    max-height: 55vh;
+    overflow-y: auto;
+    overflow-x: auto;
     padding: 15px;
     border-radius: 8px;
     background: #080b10;
@@ -334,6 +370,7 @@ select {
     font: 12px/1.6 monospace;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .toast {
@@ -355,6 +392,8 @@ footer {
     text-align: center;
 }
 
+/* MOBILE RESPONSIVE */
+
 @media (max-width: 700px) {
     .sidebar {
         position: static;
@@ -369,10 +408,13 @@ footer {
 
     nav {
         display: flex;
+        width: 100%;
+        gap: 8px;
     }
 
     .nav-item {
         flex: 1;
+        min-width: 0;
         text-align: center;
         font-size: 12px;
     }
@@ -382,6 +424,7 @@ footer {
     }
 
     .main {
+        width: 100%;
         margin: 0;
         padding: 20px 14px;
     }
@@ -415,6 +458,90 @@ footer {
 
     .section-heading .primary-btn {
         padding: 10px;
+        font-size: 11px;
+    }
+
+    .server-card {
+        width: 100%;
+        padding: 14px;
+    }
+
+    .server-meta {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+
+    .server-actions button {
+        min-height: 38px;
+    }
+
+    /* MOBILE CONSOLE */
+
+    .modal {
+        padding: 12px;
+        align-items: center;
+    }
+
+    #console-panel .modal-content,
+    .modal-content.console-modal {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        max-height: 90vh;
+        padding: 15px;
+        overflow-x: hidden;
+        overflow-y: auto;
+    }
+
+    #console-output {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        height: 320px;
+        max-height: 55vh;
+        padding: 11px;
+        font-size: 11px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+
+    .toast {
+        left: 12px;
+        right: 12px;
+        bottom: 15px;
+        text-align: center;
+    }
+
+    footer {
+        width: 100%;
+        margin-top: 35px;
+    }
+}
+
+/* SMALL ANDROID SCREENS */
+
+@media (max-width: 380px) {
+    .main {
+        padding: 16px 12px;
+    }
+
+    .sidebar {
+        padding: 12px;
+    }
+
+    .nav-item {
+        font-size: 11px;
+        padding: 10px 6px;
+    }
+
+    .topbar h1 {
+        font-size: 19px;
+    }
+
+    .server-actions button {
+        padding: 8px 10px;
         font-size: 11px;
     }
 }
