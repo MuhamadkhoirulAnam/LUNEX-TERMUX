@@ -5,6 +5,10 @@
 # Hybrid TUI + CLI
 # ==========================================================
 
+# ----------------------------------------------------------
+# HELP
+# ----------------------------------------------------------
+
 lunex_help() {
     ui_title "LUNEX COMMAND REFERENCE"
 
@@ -23,35 +27,33 @@ lunex_help() {
   lunex version         Version information
   lunex help            Command reference
 
-  FONT MANAGER
+  LOCAL HOSTING
 
-  lunex font            Open Font Manager
-  lunex font list       List available fonts
-  lunex font set NAME   Install a font
-  lunex font restore    Restore font backup
-  lunex font reset      Reset custom font
+  lx h                  Hosting Center
+  lx h start            Start a local server
+  lx h stop             Stop a local server
+  lx h restart          Restart a local server
+  lx h list             List running servers
+  lx h logs             View server logs
 
-  SHORT COMMANDS
+  HOSTING SHORTCUTS
 
-  lx                    Open dashboard
-  lx h                  Hosting Center (planned)
-  lx s                  Server Manager (planned)
-  lx db                 Database Manager (planned)
-  lx web                Website Hosting (planned)
-  lx bot                Bot Manager (planned)
-  lx t                  Tunnel Manager (planned)
-  lx m                  System monitor
-  lx b                  Backup (planned)
+  lx s                  Server Manager
+  lx web                Website Hosting
+  lx bot                Bot Manager
+  lx db                 Database Manager
+  lx t                  Tunnel Manager
+  lx b                  Backup Manager
+
+  OTHER SHORT COMMANDS
+
+  lx i                  System Information
+  lx m                  System Monitor
+  lx d                  Developer Center
+  lx p                  Package Center
+  lx n                  Network Center
+  lx fix                System Diagnostics
   lx up                 Update LUNEX
-  lx fix                System diagnostics
-  lx font               Font Manager
-
-  FONT NAMES
-
-  jetbrains             JetBrains Mono
-  fira                  Fira Code
-  cascadia              Cascadia Code
-  ubuntu                Ubuntu Mono
 
 EOF
 }
@@ -61,23 +63,52 @@ EOF
 # ----------------------------------------------------------
 
 lunex_version() {
-    echo "$LUNEX_NAME v$LUNEX_VERSION"
+    echo "${LUNEX_NAME:-LUNEX Terminal} v${LUNEX_VERSION:-1.0.0}"
 }
 
 # ----------------------------------------------------------
-# FONT MANAGER
+# HOSTING CENTER
 # ----------------------------------------------------------
 
-lunex_font() {
-    local font_file="$LUNEX_ROOT/modules/font/font.sh"
+lunex_hosting() {
+    local hosting_file="$LUNEX_ROOT/modules/hosting/hosting.sh"
 
-    if [ ! -f "$font_file" ]; then
-        ui_error "Font Manager module not found."
+    if [[ ! -f "$hosting_file" ]]; then
+        ui_error "Hosting Center module not found."
         return 1
     fi
 
-    source "$font_file"
-    font_command "${@:1}"
+    source "$hosting_file" || {
+        ui_error "Failed to load Hosting Center."
+        return 1
+    }
+
+    if ! declare -F hosting_command >/dev/null 2>&1; then
+        ui_error "Function hosting_command is not implemented."
+        return 1
+    fi
+
+    hosting_command "$@"
+}
+
+# ----------------------------------------------------------
+# MODULE RUNNER
+# ----------------------------------------------------------
+
+lunex_run_module() {
+    local module="$1"
+    local function="$2"
+
+    if ! open_module "$module"; then
+        return 1
+    fi
+
+    if ! declare -F "$function" >/dev/null 2>&1; then
+        ui_error "Module function not found: $function"
+        return 1
+    fi
+
+    "$function"
 }
 
 # ----------------------------------------------------------
@@ -87,51 +118,86 @@ lunex_font() {
 lunex_dispatch() {
     local command="${1:-dashboard}"
 
+    if [[ $# -gt 0 ]]; then
+        shift
+    fi
+
     case "$command" in
 
         # DASHBOARD
         dashboard|menu)
-            open_module dashboard && dashboard_menu
+            lunex_run_module dashboard dashboard_menu
             ;;
 
         # SYSTEM
-        info|system)
-            open_module system && system_info
+        info|system|i)
+            lunex_run_module system system_info
             ;;
 
         monitor|m)
-            open_module system && system_monitor
+            lunex_run_module system system_monitor
             ;;
 
         # DEVELOPER
-        dev|developer)
-            open_module developer && developer_menu
+        dev|developer|d)
+            lunex_run_module developer developer_menu
             ;;
 
         # PACKAGES
-        packages|pkg)
-            open_module packages && packages_menu
+        packages|pkg|p)
+            lunex_run_module packages packages_menu
             ;;
 
         # NETWORK
-        network|net)
-            open_module network && network_menu
+        network|net|n)
+            lunex_run_module network network_menu
             ;;
 
         # DIAGNOSTICS
         doctor|repair|fix)
-            open_module doctor && doctor_run
+            lunex_run_module doctor doctor_run
             ;;
 
-        # FONT MANAGER
-        font)
-            shift
-            lunex_font "$@"
+        # LOCAL HOSTING
+        h|hosting)
+            lunex_hosting "$@"
+            ;;
+
+        # HOSTING SHORTCUTS
+        s|server)
+            lunex_hosting server "$@"
+            ;;
+
+        web|website)
+            lunex_hosting website "$@"
+            ;;
+
+        bot)
+            lunex_hosting bot "$@"
+            ;;
+
+        db|database)
+            lunex_hosting database "$@"
+            ;;
+
+        t|tunnel)
+            lunex_hosting tunnel "$@"
+            ;;
+
+        b|backup)
+            lunex_hosting backup "$@"
             ;;
 
         # UPDATE
         update|up)
-            "$LUNEX_ROOT/scripts/update.sh"
+            local update_file="$LUNEX_ROOT/scripts/update.sh"
+
+            if [[ ! -f "$update_file" ]]; then
+                ui_error "Update script not found."
+                return 1
+            fi
+
+            bash "$update_file"
             ;;
 
         # VERSION
@@ -142,35 +208,6 @@ lunex_dispatch() {
         # HELP
         help|-h|--help)
             lunex_help
-            ;;
-
-        # SHORT ALIASES
-        h)
-            ui_error "Hosting Center belum diimplementasikan."
-            ;;
-
-        s)
-            ui_error "Server Manager belum diimplementasikan."
-            ;;
-
-        db)
-            ui_error "Database Manager belum diimplementasikan."
-            ;;
-
-        web)
-            ui_error "Website Hosting belum diimplementasikan."
-            ;;
-
-        bot)
-            ui_error "Bot Manager belum diimplementasikan."
-            ;;
-
-        t)
-            ui_error "Tunnel Manager belum diimplementasikan."
-            ;;
-
-        b)
-            ui_error "Backup Manager belum diimplementasikan."
             ;;
 
         # UNKNOWN COMMAND
