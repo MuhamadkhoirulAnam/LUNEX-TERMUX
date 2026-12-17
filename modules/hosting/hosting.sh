@@ -461,6 +461,108 @@ hosting_menu() {
 }
 
 # ----------------------------------------------------------
+# HOSTING WEB PANEL
+# ----------------------------------------------------------
+
+hosting_panel() {
+    local panel_dir="$LUNEX_ROOT/modules/hosting/panel"
+    local panel_file="$panel_dir/server.js"
+    local pid_file="$HOSTING_DIR/panel.pid"
+    local log_file="$HOSTING_LOGS/panel.log"
+
+    local action="${1:-start}"
+
+    if ! command -v node >/dev/null 2>&1; then
+        hosting_error "Node.js belum terinstall."
+        return 1
+    fi
+
+    if [[ ! -f "$panel_file" ]]; then
+        hosting_error "Panel server.js tidak ditemukan."
+        return 1
+    fi
+
+    case "$action" in
+        start)
+            if [[ -f "$pid_file" ]]; then
+                local old_pid
+                old_pid="$(cat "$pid_file" 2>/dev/null)"
+
+                if [[ "$old_pid" =~ ^[0-9]+$ ]] &&
+                    kill -0 "$old_pid" 2>/dev/null &&
+                    tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null |
+                    grep -Fq "$panel_file"; then
+                    ui_success "LUNEX Hosting Panel sudah berjalan."
+                    termux-open-url "http://127.0.0.1:8080" 2>/dev/null ||
+                        am start -a android.intent.action.VIEW \
+                            -d "http://127.0.0.1:8080" >/dev/null 2>&1
+                    return 0
+                fi
+            fi
+
+            nohup node "$panel_file" >> "$log_file" 2>&1 </dev/null &
+            local panel_pid=$!
+
+            echo "$panel_pid" > "$pid_file"
+
+            sleep 1
+
+            if ! kill -0 "$panel_pid" 2>/dev/null; then
+                rm -f "$pid_file"
+                hosting_error "Panel gagal dijalankan. Periksa $log_file"
+                return 1
+            fi
+
+            ui_success "LUNEX Hosting Panel berhasil dijalankan."
+            echo "  URL : http://127.0.0.1:8080"
+            echo "  PID : $panel_pid"
+
+            termux-open-url "http://127.0.0.1:8080" 2>/dev/null ||
+                am start -a android.intent.action.VIEW \
+                    -d "http://127.0.0.1:8080" >/dev/null 2>&1
+            ;;
+
+        stop)
+            if [[ ! -f "$pid_file" ]]; then
+                hosting_error "Panel tidak terdaftar."
+                return 1
+            fi
+
+            local panel_pid
+            panel_pid="$(cat "$pid_file" 2>/dev/null)"
+
+            if [[ "$panel_pid" =~ ^[0-9]+$ ]] &&
+                kill -0 "$panel_pid" 2>/dev/null; then
+                local cmdline
+                cmdline="$(tr '\0' ' ' < "/proc/$panel_pid/cmdline" 2>/dev/null)"
+
+                if [[ "$cmdline" == *"$panel_file"* ]]; then
+                    kill "$panel_pid" 2>/dev/null
+                fi
+            fi
+
+            rm -f "$pid_file"
+            ui_success "Permintaan penghentian panel selesai."
+            ;;
+
+        restart)
+            hosting_panel stop || true
+            sleep 1
+            hosting_panel start
+            ;;
+
+        logs)
+            tail -n 50 -f "$log_file"
+            ;;
+
+        *)
+            hosting_error "Aksi panel tidak dikenal."
+            return 1
+            ;;
+    esac
+}
+
+# ----------------------------------------------------------
 # COMMAND ROUTER
 # ----------------------------------------------------------
 
