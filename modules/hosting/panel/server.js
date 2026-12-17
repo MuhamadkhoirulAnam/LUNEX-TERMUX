@@ -393,7 +393,6 @@ function handleFileAction(id, body) {
     }
 
     // SAVE FILE
-    // Frontend mengirim path sebagai lokasi file.
     if (action === 'save') {
         const target = getSafePath(id, relativePath);
 
@@ -423,8 +422,6 @@ function handleFileAction(id, body) {
     }
 
     // RENAME FILE OR DIRECTORY
-    // Format frontend:
-    // { action: "rename", path: "folder/file.txt", name: "baru.txt" }
     if (action === 'rename') {
         const newName = validateItemName(body.name);
         const oldPath = getSafePath(id, relativePath);
@@ -481,7 +478,6 @@ function handleFileAction(id, body) {
     }
 
     // DELETE FILE OR DIRECTORY
-    // Frontend mengirim path sebagai lokasi item.
     if (action === 'delete') {
         const target = getSafePath(id, relativePath);
 
@@ -809,6 +805,64 @@ function updateStartup(id, body) {
 }
 
 // ----------------------------------------------------------
+// REMOVE SERVER FROM PANEL
+// ----------------------------------------------------------
+
+// Hanya menghapus konfigurasi pendaftaran panel.
+// Tidak menghentikan proses dan tidak menghapus folder server.
+function removeServerFromPanel(id) {
+    if (!safeId(id)) {
+        throw new Error('ID server tidak valid.');
+    }
+
+    const instance = getInstance(id);
+
+    if (!instance) {
+        throw new Error('Server tidak ditemukan.');
+    }
+
+    if (isRunning(id)) {
+        throw new Error(
+            'Hentikan server terlebih dahulu sebelum menghapusnya dari panel.'
+        );
+    }
+
+    const extensions = [
+        'type',
+        'port',
+        'directory',
+        'entry',
+        'pid',
+        'signature',
+        'stdin'
+    ];
+
+    for (const extension of extensions) {
+        const file = instanceFile(id, extension);
+
+        try {
+            if (fs.existsSync(file)) {
+                const stats = fs.lstatSync(file);
+
+                if (stats.isFile() || stats.isFIFO()) {
+                    fs.unlinkSync(file);
+                }
+            }
+        } catch (error) {
+            throw new Error(
+                `Gagal menghapus data panel ${extension}: ${error.message}`
+            );
+        }
+    }
+
+    return {
+        success: true,
+        id,
+        message: `Server ${id} berhasil dihapus dari panel. File server di Termux tetap aman.`
+    };
+}
+
+// ----------------------------------------------------------
 // API HANDLER
 // ----------------------------------------------------------
 
@@ -1054,6 +1108,17 @@ async function handleAPI(req, res, url) {
             result.success ? 200 : 400,
             result
         );
+    }
+
+    // REMOVE SERVER FROM PANEL
+    if (pathname === '/api/remove') {
+        if (!safeId(body.id)) {
+            throw new Error('ID server tidak valid.');
+        }
+
+        const result = removeServerFromPanel(body.id);
+
+        return sendJSON(res, 200, result);
     }
 
     // CONSOLE INPUT
