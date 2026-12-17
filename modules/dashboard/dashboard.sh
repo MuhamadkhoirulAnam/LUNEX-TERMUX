@@ -20,7 +20,6 @@ dashboard_menu() {
         echo -e "${CYAN}  [05]${RESET} Network Center"
         echo -e "${CYAN}  [06]${RESET} LUNEX Doctor"
         echo -e "${CYAN}  [07]${RESET} Update Center"
-        echo -e "${CYAN}  [08]${RESET} Font Manager"
         echo
         echo -e "${GRAY}  [09]${RESET} Help"
         echo -e "${RED}  [00]${RESET} Exit"
