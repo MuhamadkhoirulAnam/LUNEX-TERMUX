@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -20,6 +21,7 @@
         <nav>
             <button class="nav-item active" data-page="dashboard">▦ Dashboard</button>
             <button class="nav-item" data-page="servers">▣ Servers</button>
+            <button class="nav-item" data-page="files">▤ File Manager</button>
         </nav>
 
         <div class="sidebar-bottom">
@@ -37,6 +39,7 @@
             <button class="refresh-btn" onclick="loadData()">↻ Refresh</button>
         </header>
 
+        <!-- DASHBOARD -->
         <section id="dashboard-page">
             <div class="stats">
                 <article class="stat-card">
@@ -69,6 +72,7 @@
             <div id="server-list" class="server-list"></div>
         </section>
 
+        <!-- SERVERS -->
         <section id="servers-page" hidden>
             <div class="section-heading">
                 <div>
@@ -77,9 +81,82 @@
                 </div>
                 <button class="primary-btn" onclick="showCreate()">+ Create Server</button>
             </div>
+
             <div id="all-server-list" class="server-list"></div>
         </section>
 
+        <!-- FILE MANAGER -->
+        <section id="files-page" hidden>
+            <div class="section-heading">
+                <div>
+                    <h2>File Manager</h2>
+                    <p>Manage files inside your hosting directories.</p>
+                </div>
+            </div>
+
+            <div class="file-toolbar">
+                <label for="file-server">Select Server</label>
+                <select id="file-server">
+                    <option value="">Loading servers...</option>
+                </select>
+
+                <div class="file-actions">
+                    <button class="primary-btn" onclick="fileCreate('file')">+ New File</button>
+                    <button class="primary-btn" onclick="fileCreate('folder')">+ New Folder</button>
+                    <button class="refresh-btn" onclick="fileLoad()">↻ Refresh</button>
+                </div>
+            </div>
+
+            <div class="file-location">
+                <span>Location:</span>
+                <div id="file-breadcrumb">/</div>
+            </div>
+
+            <div class="file-list-container">
+                <div class="file-list-header">
+                    <span>Name</span>
+                    <span>Type</span>
+                    <span>Actions</span>
+                </div>
+
+                <div id="file-list">
+                    <div class="file-empty">Select a server to browse files.</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- CODE EDITOR -->
+        <section id="editor-page" hidden>
+            <div class="section-heading editor-heading">
+                <div>
+                    <h2 id="editor-filename">Code Editor</h2>
+                    <p id="editor-path">No file selected</p>
+                </div>
+
+                <div class="editor-actions">
+                    <button class="refresh-btn" onclick="closeEditor()">Back</button>
+                    <button class="primary-btn" onclick="saveFile()">Save File</button>
+                </div>
+            </div>
+
+            <div class="editor-container">
+                <div class="editor-toolbar">
+                    <span id="editor-language">TEXT</span>
+                    <span id="editor-status">Ready</span>
+                </div>
+
+                <textarea
+                    id="code-editor"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    autocomplete="off"
+                    autocorrect="off"
+                    placeholder="File content will appear here..."
+                ></textarea>
+            </div>
+        </section>
+
+        <!-- CREATE SERVER -->
         <section id="create-panel" class="modal" hidden>
             <div class="modal-content">
                 <div class="modal-heading">
@@ -109,13 +186,30 @@
             </div>
         </section>
 
+        <!-- CONSOLE -->
         <section id="console-panel" class="modal" hidden>
             <div class="modal-content console-modal">
                 <div class="modal-heading">
                     <h2 id="console-title">Server Console</h2>
                     <button onclick="hideConsole()">✕</button>
                 </div>
+
                 <pre id="console-output">Loading logs...</pre>
+            </div>
+        </section>
+
+        <!-- FILE NAME MODAL -->
+        <section id="file-name-panel" class="modal" hidden>
+            <div class="modal-content">
+                <div class="modal-heading">
+                    <h2 id="file-name-title">Create File</h2>
+                    <button onclick="fileNameClose()">✕</button>
+                </div>
+
+                <label id="file-name-label">Name</label>
+                <input id="file-name-input" type="text" placeholder="Enter name">
+
+                <button class="primary-btn full" onclick="fileNameSubmit()">Continue</button>
             </div>
         </section>
 
@@ -125,6 +219,7 @@
     </main>
 
     <div id="toast" class="toast"></div>
+
     <script src="app.js"></script>
 </body>
 </html>
