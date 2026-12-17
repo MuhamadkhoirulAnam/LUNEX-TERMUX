@@ -1,4 +1,3 @@
-
 'use strict';
 
 const $ = id => document.getElementById(id);
@@ -14,6 +13,10 @@ let currentPath = '';
 let editingFile = '';
 let fileNameAction = 'file';
 
+// ==========================================================
+// NOTIFICATION & API
+// ==========================================================
+
 function notify(message) {
     const el = $('toast');
     if (!el) return;
@@ -22,6 +25,7 @@ function notify(message) {
     el.style.display = 'block';
 
     clearTimeout(toastTimer);
+
     toastTimer = setTimeout(() => {
         el.style.display = 'none';
     }, 3000);
@@ -83,6 +87,7 @@ function serverCard(server) {
         <article class="server-card">
             <div class="server-top">
                 <div class="server-name">${id}</div>
+
                 <span class="status ${running ? 'running' : 'stopped'}">
                     ${running ? 'RUNNING' : 'STOPPED'}
                 </span>
@@ -102,6 +107,7 @@ function serverCard(server) {
                         <button class="danger"
                             data-action="stop"
                             data-id="${id}">Stop</button>
+
                         <button
                             data-action="restart"
                             data-id="${id}">Restart</button>
@@ -134,8 +140,13 @@ function renderServers() {
             </div>
         `;
 
-    $('server-list').innerHTML = content;
-    $('all-server-list').innerHTML = content;
+    if ($('server-list')) {
+        $('server-list').innerHTML = content;
+    }
+
+    if ($('all-server-list')) {
+        $('all-server-list').innerHTML = content;
+    }
 }
 
 async function loadData(showError = true) {
@@ -146,17 +157,23 @@ async function loadData(showError = true) {
     try {
         const data = await api('/api/status');
 
-        servers = Array.isArray(data.servers) ? data.servers : [];
+        servers = Array.isArray(data.servers)
+            ? data.servers
+            : [];
 
-        $('total').textContent = data.total ?? servers.length;
+        if ($('total')) {
+            $('total').textContent = data.total ?? servers.length;
+        }
 
-        $('running').textContent =
-            data.running ??
-            servers.filter(s => s.status === 'running').length;
+        if ($('running')) {
+            $('running').textContent =
+                data.running ??
+                servers.filter(s => s.status === 'running').length;
+        }
 
         renderServers();
 
-        if (fileServerId) {
+        if ($('file-server')) {
             renderFileServerOptions();
         }
 
@@ -167,27 +184,51 @@ async function loadData(showError = true) {
     }
 }
 
+// ==========================================================
+// SERVER ACTION
+// ==========================================================
+
 async function serverAction(action, id) {
     if (!['start', 'stop', 'restart'].includes(action)) {
         notify('Aksi server tidak valid.');
         return;
     }
 
-    if (!confirm(`${action.toUpperCase()} ${id}?`)) return;
+    const labels = {
+        start: 'menjalankan',
+        stop: 'menghentikan',
+        restart: 'merestart'
+    };
+
+    if (!confirm(`Yakin ingin ${labels[action]} server ${id}?`)) {
+        return;
+    }
 
     try {
-        const data = await api(`/api/${action}`, {
+        // Output terminal sengaja tidak ditampilkan.
+        await api(`/api/${action}`, {
             method: 'POST',
             body: JSON.stringify({ id })
         });
 
-        notify(data.output || `Permintaan ${action} berhasil diproses.`);
-        await loadData();
+        await loadData(false);
+
+        const messages = {
+            start: `Server ${id} berhasil dijalankan.`,
+            stop: `Server ${id} berhasil dihentikan.`,
+            restart: `Server ${id} berhasil direstart.`
+        };
+
+        notify(messages[action]);
 
     } catch (error) {
         notify(error.message);
     }
 }
+
+// ==========================================================
+// CREATE SERVER
+// ==========================================================
 
 function showCreate() {
     $('create-panel').hidden = false;
@@ -199,7 +240,8 @@ function hideCreate() {
 }
 
 function updateEntryField() {
-    $('entry-field').hidden = $('server-type').value !== 'node';
+    $('entry-field').hidden =
+        $('server-type').value !== 'node';
 }
 
 async function createServer() {
@@ -215,8 +257,11 @@ async function createServer() {
 
     const portNumber = Number(port);
 
-    if (!Number.isInteger(portNumber) ||
-        portNumber < 1 || portNumber > 65535) {
+    if (
+        !Number.isInteger(portNumber) ||
+        portNumber < 1 ||
+        portNumber > 65535
+    ) {
         notify('Port harus antara 1 sampai 65535.');
         return;
     }
@@ -226,11 +271,14 @@ async function createServer() {
         return;
     }
 
-    const button = document.querySelector('#create-panel .primary-btn');
+    const button = document.querySelector(
+        '#create-panel .primary-btn'
+    );
+
     if (button) button.disabled = true;
 
     try {
-        const data = await api('/api/start', {
+        await api('/api/start', {
             method: 'POST',
             body: JSON.stringify({
                 type,
@@ -241,8 +289,10 @@ async function createServer() {
         });
 
         hideCreate();
-        notify(data.output || 'Server berhasil diproses.');
-        await loadData();
+
+        notify('Server berhasil dibuat dan dijalankan.');
+
+        await loadData(false);
 
     } catch (error) {
         notify(error.message);
@@ -258,8 +308,12 @@ async function createServer() {
 async function viewLogs(id) {
     activeConsoleId = id;
 
-    $('console-title').textContent = `Console Logs - ${id}`;
-    $('console-output').textContent = 'Mengambil log server...';
+    $('console-title').textContent =
+        `Console Logs - ${id}`;
+
+    $('console-output').textContent =
+        'Mengambil log server...';
+
     $('console-panel').hidden = false;
 
     await refreshConsole();
@@ -268,18 +322,25 @@ async function viewLogs(id) {
 async function refreshConsole() {
     if (!activeConsoleId) return;
 
+    const requestedId = activeConsoleId;
+
     try {
         const data = await api(
-            `/api/logs/${encodeURIComponent(activeConsoleId)}`
+            `/api/logs/${encodeURIComponent(requestedId)}`
         );
 
-        if (activeConsoleId !== data.id && data.id) return;
+        if (activeConsoleId !== requestedId) return;
 
-        $('console-output').textContent = data.logs || 'Belum ada log.';
-        $('console-output').scrollTop = $('console-output').scrollHeight;
+        $('console-output').textContent =
+            data.logs || 'Belum ada log.';
+
+        $('console-output').scrollTop =
+            $('console-output').scrollHeight;
 
     } catch (error) {
-        $('console-output').textContent = error.message;
+        if (activeConsoleId === requestedId) {
+            $('console-output').textContent = error.message;
+        }
     }
 }
 
@@ -293,13 +354,21 @@ function hideConsole() {
 // ==========================================================
 
 function switchPage(page) {
-    const pages = ['dashboard', 'servers', 'files', 'editor'];
+    const pages = [
+        'dashboard',
+        'servers',
+        'files',
+        'editor'
+    ];
 
     if (!pages.includes(page)) return;
 
     for (const name of pages) {
         const section = $(`${name}-page`);
-        if (section) section.hidden = name !== page;
+
+        if (section) {
+            section.hidden = name !== page;
+        }
     }
 
     document.querySelectorAll('.nav-item').forEach(button => {
@@ -316,7 +385,9 @@ function switchPage(page) {
         editor: 'Code Editor'
     };
 
-    $('page-title').textContent = titles[page];
+    if ($('page-title')) {
+        $('page-title').textContent = titles[page];
+    }
 }
 
 // ==========================================================
@@ -332,7 +403,8 @@ function renderFileServerOptions() {
     select.innerHTML = servers.length
         ? servers.map(server => `
             <option value="${escapeHTML(server.id)}">
-                ${escapeHTML(server.id)} (${escapeHTML(server.status)})
+                ${escapeHTML(server.id)}
+                (${escapeHTML(server.status)})
             </option>
         `).join('')
         : '<option value="">No servers available</option>';
@@ -350,11 +422,12 @@ function showFileManager(id) {
 
     renderFileServerOptions();
 
-    if (fileServerId) {
+    if (fileServerId && $('file-server')) {
         $('file-server').value = fileServerId;
     }
 
     switchPage('files');
+
     fileLoad();
 }
 
@@ -362,20 +435,19 @@ function renderBreadcrumb() {
     const container = $('file-breadcrumb');
     if (!container) return;
 
-    const parts = currentPath ? currentPath.split('/').filter(Boolean) : [];
+    const parts = currentPath
+        ? currentPath.split('/').filter(Boolean)
+        : [];
 
     let html = `
         <button class="breadcrumb-item"
             data-breadcrumb="-1">Root</button>
     `;
 
-    let accumulated = '';
-
     parts.forEach((part, index) => {
-        accumulated = joinPath(accumulated, part);
-
         html += `
             <span class="breadcrumb-separator">/</span>
+
             <button class="breadcrumb-item"
                 data-breadcrumb="${index}">
                 ${escapeHTML(part)}
@@ -389,8 +461,14 @@ function renderBreadcrumb() {
 function renderFiles(files) {
     const container = $('file-list');
 
+    if (!container) return;
+
     if (!files.length) {
-        container.innerHTML = '<div class="file-empty">Folder ini kosong.</div>';
+        container.innerHTML = `
+            <div class="file-empty">
+                Folder ini kosong.
+            </div>
+        `;
         return;
     }
 
@@ -398,30 +476,48 @@ function renderFiles(files) {
         const name = escapeHTML(file.name);
         const isDirectory = file.type === 'directory';
         const isSymlink = file.type === 'symlink';
-        const icon = isDirectory ? '📁' : isSymlink ? '🔗' : '📄';
+
+        const icon = isDirectory
+            ? '📁'
+            : isSymlink
+                ? '🔗'
+                : '📄';
 
         return `
             <div class="file-row">
                 <button class="file-name"
                     data-file-open="${name}"
                     data-file-type="${escapeHTML(file.type)}">
+
                     <span>${icon}</span>
                     <span>${name}</span>
                 </button>
 
                 <span class="file-type">
-                    ${isDirectory ? 'Folder' : isSymlink ? 'Symlink' : formatSize(file.size)}
+                    ${
+                        isDirectory
+                            ? 'Folder'
+                            : isSymlink
+                                ? 'Symlink'
+                                : formatSize(file.size)
+                    }
                 </span>
 
                 <div class="file-row-actions">
                     ${
                         isSymlink
-                        ? '<span>Protected</span>'
-                        : `
-                            <button data-file-rename="${name}">Rename</button>
-                            <button class="danger"
-                                data-file-delete="${name}">Delete</button>
-                        `
+                            ? '<span>Protected</span>'
+                            : `
+                                <button
+                                    data-file-rename="${name}">
+                                    Rename
+                                </button>
+
+                                <button class="danger"
+                                    data-file-delete="${name}">
+                                    Delete
+                                </button>
+                            `
                     }
                 </div>
             </div>
@@ -432,37 +528,60 @@ function renderFiles(files) {
 function formatSize(bytes) {
     const size = Number(bytes) || 0;
 
-    if (size < 1024) return `${size} B`;
-    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    if (size < 1024) {
+        return `${size} B`;
+    }
+
+    if (size < 1024 * 1024) {
+        return `${(size / 1024).toFixed(1)} KB`;
+    }
 
     return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 async function fileLoad() {
     if (!fileServerId) {
-        $('file-list').innerHTML =
-            '<div class="file-empty">Pilih server terlebih dahulu.</div>';
+        $('file-list').innerHTML = `
+            <div class="file-empty">
+                Pilih server terlebih dahulu.
+            </div>
+        `;
         return;
     }
 
-    $('file-list').innerHTML =
-        '<div class="file-empty">Loading files...</div>';
+    $('file-list').innerHTML = `
+        <div class="file-empty">
+            Loading files...
+        </div>
+    `;
 
     try {
-        const query = new URLSearchParams({ path: currentPath });
+        const query = new URLSearchParams({
+            path: currentPath
+        });
 
         const data = await api(
             `/api/files/${encodeURIComponent(fileServerId)}?${query}`
         );
 
         renderBreadcrumb();
-        renderFiles(Array.isArray(data.files) ? data.files : []);
+
+        renderFiles(
+            Array.isArray(data.files) ? data.files : []
+        );
 
     } catch (error) {
-        $('file-list').innerHTML =
-            `<div class="file-empty">${escapeHTML(error.message)}</div>`;
+        $('file-list').innerHTML = `
+            <div class="file-empty">
+                ${escapeHTML(error.message)}
+            </div>
+        `;
     }
 }
+
+// ==========================================================
+// CODE EDITOR
+// ==========================================================
 
 async function openFile(name) {
     const file = joinPath(currentPath, name);
@@ -481,9 +600,15 @@ async function openFile(name) {
         'gitignore', 'log'
     ];
 
-    if (!allowed.includes(extension) && ![
-        '.env', '.gitignore', 'Dockerfile', 'Makefile'
-    ].includes(name)) {
+    if (
+        !allowed.includes(extension) &&
+        ![
+            '.env',
+            '.gitignore',
+            'Dockerfile',
+            'Makefile'
+        ].includes(name)
+    ) {
         notify('Format file belum didukung editor teks.');
         return;
     }
@@ -491,19 +616,24 @@ async function openFile(name) {
     try {
         $('editor-filename').textContent = name;
         $('editor-path').textContent = file;
-        $('editor-language').textContent = extension.toUpperCase() || 'TEXT';
+        $('editor-language').textContent =
+            extension.toUpperCase() || 'TEXT';
+
         $('editor-status').textContent = 'Loading...';
         $('code-editor').value = '';
 
         switchPage('editor');
 
-        const query = new URLSearchParams({ path: file });
+        const query = new URLSearchParams({
+            path: file
+        });
 
         const data = await api(
             `/api/file/${encodeURIComponent(fileServerId)}?${query}`
         );
 
         editingFile = file;
+
         $('code-editor').value = data.content ?? '';
         $('editor-status').textContent = 'Loaded';
 
@@ -519,7 +649,10 @@ async function saveFile() {
         return;
     }
 
-    const button = document.querySelector('.editor-actions .primary-btn');
+    const button = document.querySelector(
+        '.editor-actions .primary-btn'
+    );
+
     if (button) button.disabled = true;
 
     $('editor-status').textContent = 'Saving...';
@@ -538,11 +671,13 @@ async function saveFile() {
         );
 
         $('editor-status').textContent = 'Saved';
+
         notify(data.message || 'File berhasil disimpan.');
 
     } catch (error) {
         $('editor-status').textContent = 'Save failed';
         notify(error.message);
+
     } finally {
         if (button) button.disabled = false;
     }
@@ -553,14 +688,22 @@ function closeEditor() {
     fileLoad();
 }
 
+// ==========================================================
+// CREATE FILE / FOLDER
+// ==========================================================
+
 function fileCreate(type) {
     fileNameAction = type;
 
     $('file-name-title').textContent =
-        type === 'folder' ? 'Create Folder' : 'Create File';
+        type === 'folder'
+            ? 'Create Folder'
+            : 'Create File';
 
     $('file-name-label').textContent =
-        type === 'folder' ? 'Folder Name' : 'File Name';
+        type === 'folder'
+            ? 'Folder Name'
+            : 'File Name';
 
     $('file-name-input').value = '';
     $('file-name-panel').hidden = false;
@@ -574,9 +717,14 @@ function fileNameClose() {
 async function fileNameSubmit() {
     const name = $('file-name-input').value.trim();
 
-    if (!name || name === '.' || name === '..' ||
-        name.includes('/') || name.includes('\\') ||
-        name.includes('\0')) {
+    if (
+        !name ||
+        name === '.' ||
+        name === '..' ||
+        name.includes('/') ||
+        name.includes('\\') ||
+        name.includes('\0')
+    ) {
         notify('Nama file atau folder tidak valid.');
         return;
     }
@@ -587,7 +735,9 @@ async function fileNameSubmit() {
             {
                 method: 'POST',
                 body: JSON.stringify({
-                    action: fileNameAction === 'folder' ? 'mkdir' : 'create',
+                    action: fileNameAction === 'folder'
+                        ? 'mkdir'
+                        : 'create',
                     path: currentPath,
                     name
                 })
@@ -595,7 +745,9 @@ async function fileNameSubmit() {
         );
 
         fileNameClose();
+
         notify(data.message || 'Berhasil dibuat.');
+
         await fileLoad();
 
     } catch (error) {
@@ -603,16 +755,29 @@ async function fileNameSubmit() {
     }
 }
 
-async function renameFile(oldName) {
-    const newName = prompt('Masukkan nama baru:', oldName);
+// ==========================================================
+// RENAME FILE
+// ==========================================================
 
-    if (newName === null || newName.trim() === '') return;
+async function renameFile(oldName) {
+    const newName = prompt(
+        'Masukkan nama baru:',
+        oldName
+    );
+
+    if (newName === null || newName.trim() === '') {
+        return;
+    }
 
     const name = newName.trim();
 
-    if (name === '.' || name === '..' ||
-        name.includes('/') || name.includes('\\') ||
-        name.includes('\0')) {
+    if (
+        name === '.' ||
+        name === '..' ||
+        name.includes('/') ||
+        name.includes('\\') ||
+        name.includes('\0')
+    ) {
         notify('Nama baru tidak valid.');
         return;
     }
@@ -631,6 +796,7 @@ async function renameFile(oldName) {
         );
 
         notify(data.message || 'Nama berhasil diubah.');
+
         await fileLoad();
 
     } catch (error) {
@@ -638,8 +804,14 @@ async function renameFile(oldName) {
     }
 }
 
+// ==========================================================
+// DELETE FILE
+// ==========================================================
+
 async function deleteFile(name) {
-    if (!confirm(`Hapus "${name}"? Tindakan ini tidak dapat dibatalkan.`)) {
+    if (!confirm(
+        `Hapus "${name}"? Tindakan ini tidak dapat dibatalkan.`
+    )) {
         return;
     }
 
@@ -656,12 +828,17 @@ async function deleteFile(name) {
         );
 
         notify(data.message || 'Item berhasil dihapus.');
+
         await fileLoad();
 
     } catch (error) {
         notify(error.message);
     }
 }
+
+// ==========================================================
+// BREADCRUMB NAVIGATION
+// ==========================================================
 
 function navigateBreadcrumb(index) {
     if (index === -1) {
@@ -678,11 +855,14 @@ function navigateBreadcrumb(index) {
 }
 
 // ==========================================================
-// EVENTS
+// EVENT LISTENERS
 // ==========================================================
 
 function bindEvents() {
-    $('server-type').addEventListener('change', updateEntryField);
+    $('server-type').addEventListener(
+        'change',
+        updateEntryField
+    );
 
     document.querySelectorAll('.nav-item').forEach(button => {
         button.addEventListener('click', () => {
@@ -695,9 +875,10 @@ function bindEvents() {
         });
     });
 
-    // Server actions: one listener only
+    // Server actions: one delegated listener only
     document.addEventListener('click', event => {
         const button = event.target.closest('[data-action]');
+
         if (!button) return;
 
         const action = button.dataset.action;
@@ -732,10 +913,14 @@ function bindEvents() {
             if (type === 'directory') {
                 currentPath = joinPath(currentPath, name);
                 fileLoad();
+
             } else if (type === 'file') {
                 openFile(name);
+
             } else {
-                notify('Symlink tidak dapat dibuka melalui File Manager.');
+                notify(
+                    'Symlink tidak dapat dibuka melalui File Manager.'
+                );
             }
 
             return;
@@ -753,19 +938,28 @@ function bindEvents() {
 
     $('file-breadcrumb').addEventListener('click', event => {
         const button = event.target.closest('[data-breadcrumb]');
+
         if (!button) return;
 
-        navigateBreadcrumb(Number(button.dataset.breadcrumb));
+        navigateBreadcrumb(
+            Number(button.dataset.breadcrumb)
+        );
     });
 
     $('file-name-input').addEventListener('keydown', event => {
-        if (event.key === 'Enter') fileNameSubmit();
+        if (event.key === 'Enter') {
+            fileNameSubmit();
+        }
     });
 
     $('code-editor').addEventListener('input', () => {
         $('editor-status').textContent = 'Unsaved changes';
     });
 }
+
+// ==========================================================
+// AUTO REFRESH
+// ==========================================================
 
 function startAutoRefresh() {
     clearInterval(refreshTimer);
@@ -778,6 +972,10 @@ function startAutoRefresh() {
         }
     }, 5000);
 }
+
+// ==========================================================
+// INITIALIZATION
+// ==========================================================
 
 function initialize() {
     bindEvents();
@@ -794,8 +992,11 @@ window.loadData = loadData;
 window.showCreate = showCreate;
 window.hideCreate = hideCreate;
 window.createServer = createServer;
+
 window.viewLogs = viewLogs;
+window.refreshConsole = refreshConsole;
 window.hideConsole = hideConsole;
+
 window.serverAction = serverAction;
 
 window.fileLoad = fileLoad;
@@ -805,4 +1006,7 @@ window.fileNameSubmit = fileNameSubmit;
 window.saveFile = saveFile;
 window.closeEditor = closeEditor;
 
-document.addEventListener('DOMContentLoaded', initialize);
+document.addEventListener(
+    'DOMContentLoaded',
+    initialize
+);
