@@ -67,7 +67,7 @@ hosting_is_running() {
 }
 
 # Hanya menghapus data runtime.
-# File konfigurasi server tidak pernah dihapus oleh fungsi ini.
+# Konfigurasi server tetap disimpan.
 hosting_cleanup() {
     local id="$1"
 
@@ -145,6 +145,8 @@ hosting_save_config() {
     local directory="$4"
     local entry="$5"
 
+    hosting_valid_id "$id" || return 1
+
     printf '%s\n' "$type" > "$HOSTING_INSTANCES/$id.type"
     printf '%s\n' "$port" > "$HOSTING_INSTANCES/$id.port"
     printf '%s\n' "$directory" > "$HOSTING_INSTANCES/$id.directory"
@@ -191,6 +193,14 @@ hosting_start() {
         hosting_error "Port harus berada di antara 1-65535."
         return 1
     fi
+
+    case "$type" in
+        python|php|node) ;;
+        *)
+            hosting_error "Tipe server tidak dikenal: $type"
+            return 1
+            ;;
+    esac
 
     if [[ ! -d "$directory" ]]; then
         hosting_error "Direktori tidak ditemukan: $directory"
@@ -246,11 +256,6 @@ hosting_start() {
             server_command=(node "$entry")
             signature="$entry"
             ;;
-
-        *)
-            hosting_error "Tipe server tidak dikenal: $type"
-            return 1
-            ;;
     esac
 
     if hosting_is_running "$id"; then
@@ -258,11 +263,13 @@ hosting_start() {
         return 1
     fi
 
-    # Bersihkan data proses lama saja.
     hosting_cleanup "$id"
 
-    # Konfigurasi disimpan sebelum proses dijalankan.
-    hosting_save_config "$id" "$type" "$port" "$directory" "$entry"
+    # Simpan konfigurasi agar server dapat dijalankan kembali.
+    hosting_save_config "$id" "$type" "$port" "$directory" "$entry" || {
+        hosting_error "Gagal menyimpan konfigurasi server."
+        return 1
+    }
 
     : > "$log_file"
 
@@ -342,18 +349,14 @@ hosting_stop() {
     fi
 
     if ! hosting_is_running "$id"; then
-        # Hanya membersihkan file runtime.
-        # File konfigurasi tidak disentuh.
         hosting_cleanup "$id"
-
-        hosting_error "Server $id sudah berhenti. Konfigurasi tetap tersimpan."
+        hosting_error "Server $id memang sudah berhenti. Konfigurasi tetap tersimpan."
         return 1
     fi
 
     local pid
     pid="$(hosting_get_pid "$id")"
 
-    # Verifikasi identitas proses sebelum menghentikan.
     if ! hosting_is_running "$id"; then
         hosting_error "Identitas proses berubah. Server tidak dihentikan."
         return 1
@@ -376,11 +379,15 @@ hosting_stop() {
     done
 
     if hosting_is_running "$id"; then
-        # Verifikasi ulang sebelum force kill.
-        if hosting_is_running "$id"; then
-            kill -9 "$pid" 2>/dev/null
+        local current_pid
+        current_pid="$(hosting_get_pid "$id")"
+
+        if [[ "$current_pid" != "$pid" ]] || ! hosting_is_running "$id"; then
+            hosting_error "Identitas proses berubah. Force kill dibatalkan."
+            return 1
         fi
 
+        kill -9 "$pid" 2>/dev/null
         sleep 1
     fi
 
@@ -389,8 +396,6 @@ hosting_stop() {
         return 1
     fi
 
-    # Hapus PID dan signature saja.
-    # Konfigurasi .type/.port/.directory/.entry tetap ada.
     hosting_cleanup "$id"
 
     hosting_success "Server $id berhasil dihentikan."
@@ -696,19 +701,15 @@ hosting_panel() {
         start)
             hosting_panel_start
             ;;
-
         stop)
             hosting_panel_stop
             ;;
-
         restart)
             hosting_panel_restart
             ;;
-
         logs)
             hosting_panel_logs
             ;;
-
         open)
             if ! hosting_panel_is_running; then
                 hosting_error "Panel belum berjalan."
@@ -717,7 +718,6 @@ hosting_panel() {
 
             hosting_panel_open
             ;;
-
         *)
             hosting_error "Aksi panel tidak dikenal: $action"
 
@@ -768,7 +768,6 @@ hosting_menu() {
                 hosting_start python "${port:-8000}" "${directory:-$PWD}"
                 read -r -p "Enter untuk lanjut..."
                 ;;
-
             02)
                 read -r -p "Port [8000]: " port
                 read -r -p "Directory [$PWD]: " directory
@@ -776,7 +775,6 @@ hosting_menu() {
                 hosting_start php "${port:-8000}" "${directory:-$PWD}"
                 read -r -p "Enter untuk lanjut..."
                 ;;
-
             03)
                 read -r -p "Port [3000]: " port
                 read -r -p "Directory [$PWD]: " directory
@@ -787,7 +785,6 @@ hosting_menu() {
 
                 read -r -p "Enter untuk lanjut..."
                 ;;
-
             04)
                 hosting_list
                 echo
@@ -799,7 +796,6 @@ hosting_menu() {
 
                 read -r -p "Enter untuk lanjut..."
                 ;;
-
             05)
                 hosting_list
                 echo
@@ -809,16 +805,13 @@ hosting_menu() {
                     hosting_logs "$id"
                 fi
                 ;;
-
             06)
                 hosting_panel
                 read -r -p "Enter untuk lanjut..."
                 ;;
-
             00)
                 return
                 ;;
-
             *)
                 hosting_error "Pilihan tidak valid."
                 sleep 1
@@ -839,50 +832,39 @@ hosting_command() {
         menu)
             hosting_menu
             ;;
-
         start)
             hosting_start "$@"
             ;;
-
         stop)
             hosting_stop "${1:-}"
             ;;
-
         restart)
             hosting_restart "${1:-}"
             ;;
-
         list)
             hosting_list
             ;;
-
         logs)
             hosting_logs "${1:-}"
             ;;
-
         panel)
             hosting_panel "${1:-start}"
             ;;
-
         server)
             hosting_list
             ;;
-
         database)
             hosting_error "Database Manager belum tersedia."
             return 1
             ;;
-
         tunnel)
             hosting_error "Tunnel Manager belum tersedia."
             return 1
             ;;
-
         backup)
             hosting_error "Backup Manager belum tersedia."
             return 1
             ;;
-
         help|-h|--help)
             echo "LUNEX HOSTING COMMANDS"
             echo
@@ -902,7 +884,6 @@ hosting_command() {
             echo "  lx hosting panel logs"
             echo "  lx hosting panel open"
             ;;
-
         *)
             hosting_error "Perintah Hosting tidak dikenal: $action"
 
