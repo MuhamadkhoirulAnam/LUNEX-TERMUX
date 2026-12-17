@@ -1,3 +1,4 @@
+
 'use strict';
 
 const http = require('http');
@@ -16,7 +17,7 @@ const LOGS_DIR = path.join(DATA_DIR, 'logs');
 
 const HOST = '127.0.0.1';
 const PORT = 8080;
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 
 const MAX_BODY = 1024 * 1024;
 const MAX_FILE = 512 * 1024;
@@ -73,6 +74,8 @@ function getInstance(id) {
         !directory ||
         !type ||
         !port ||
+        !['python', 'php', 'node'].includes(type) ||
+        !validPort(port) ||
         !fs.existsSync(directory) ||
         !fs.statSync(directory).isDirectory()
     ) {
@@ -115,7 +118,7 @@ function isRunning(id) {
 }
 
 // Membaca konfigurasi .type, bukan .pid.
-// Dengan begitu server STOPPED tetap terdaftar.
+// Server STOPPED tetap terdaftar.
 function getServers() {
     let files = [];
 
@@ -336,15 +339,16 @@ function handleFileAction(id, body) {
     const action = body.action;
 
     const base = getSafePath(id, '');
-    const currentDirectory = getSafePath(id, relativePath);
-
-    if (!fs.statSync(currentDirectory).isDirectory()) {
-        throw new Error('Direktori tujuan tidak valid.');
-    }
 
     // CREATE FILE
     if (action === 'create') {
         const name = validateItemName(body.name);
+        const directory = getSafePath(id, relativePath);
+
+        if (!fs.statSync(directory).isDirectory()) {
+            throw new Error('Direktori tujuan tidak valid.');
+        }
+
         const target = getSafePath(
             id,
             path.join(relativePath, name)
@@ -365,6 +369,12 @@ function handleFileAction(id, body) {
     // CREATE DIRECTORY
     if (action === 'mkdir') {
         const name = validateItemName(body.name);
+        const directory = getSafePath(id, relativePath);
+
+        if (!fs.statSync(directory).isDirectory()) {
+            throw new Error('Direktori tujuan tidak valid.');
+        }
+
         const target = getSafePath(
             id,
             path.join(relativePath, name)
@@ -383,19 +393,23 @@ function handleFileAction(id, body) {
     }
 
     // SAVE FILE
+    // Frontend mengirim path sebagai lokasi file.
     if (action === 'save') {
         const target = getSafePath(id, relativePath);
 
-        if (
-            !fs.existsSync(target) ||
-            !fs.statSync(target).isFile()
-        ) {
+        if (!fs.existsSync(target)) {
             throw new Error('File tidak ditemukan.');
+        }
+
+        const stats = fs.lstatSync(target);
+
+        if (stats.isSymbolicLink() || !stats.isFile()) {
+            throw new Error('Target bukan file biasa.');
         }
 
         if (
             typeof body.content !== 'string' ||
-            Buffer.byteLength(body.content) > MAX_FILE
+            Buffer.byteLength(body.content, 'utf8') > MAX_FILE
         ) {
             throw new Error('Konten file tidak valid atau terlalu besar.');
         }
@@ -409,39 +423,53 @@ function handleFileAction(id, body) {
     }
 
     // RENAME FILE OR DIRECTORY
+    // Format frontend:
+    // { action: "rename", path: "folder/file.txt", name: "baru.txt" }
     if (action === 'rename') {
-        const oldName = validateItemName(
-            body.oldName || body.old_name || body.name
-        );
-
-        const newName = validateItemName(
-            body.newName || body.new_name
-        );
-
-        const oldPath = getSafePath(
-            id,
-            path.join(relativePath, oldName)
-        );
-
-        const newPath = getSafePath(
-            id,
-            path.join(relativePath, newName)
-        );
-
-        if (!fs.existsSync(oldPath)) {
-            throw new Error('Item yang akan diubah namanya tidak ditemukan.');
-        }
+        const newName = validateItemName(body.name);
+        const oldPath = getSafePath(id, relativePath);
 
         if (oldPath === base) {
             throw new Error('Tidak dapat mengubah nama direktori utama.');
         }
 
-        if (fs.existsSync(newPath)) {
-            throw new Error('Nama tujuan sudah digunakan.');
+        if (!fs.existsSync(oldPath)) {
+            throw new Error('Item yang akan diubah namanya tidak ditemukan.');
         }
 
-        if (fs.lstatSync(oldPath).isSymbolicLink()) {
+        const oldStats = fs.lstatSync(oldPath);
+
+        if (oldStats.isSymbolicLink()) {
             throw new Error('Rename symlink tidak diizinkan.');
+        }
+
+        const parentRelative = path.posix.dirname(
+            relativePath.replace(/\\/g, '/')
+        );
+
+        const parent = getSafePath(
+            id,
+            parentRelative === '.' ? '' : parentRelative
+        );
+
+        if (!fs.statSync(parent).isDirectory()) {
+            throw new Error('Direktori tujuan tidak valid.');
+        }
+
+        const newPath = getSafePath(
+            id,
+            path.join(
+                parentRelative === '.' ? '' : parentRelative,
+                newName
+            )
+        );
+
+        if (oldPath === newPath) {
+            throw new Error('Nama file tidak berubah.');
+        }
+
+        if (fs.existsSync(newPath)) {
+            throw new Error('Nama tujuan sudah digunakan.');
         }
 
         fs.renameSync(oldPath, newPath);
@@ -453,6 +481,7 @@ function handleFileAction(id, body) {
     }
 
     // DELETE FILE OR DIRECTORY
+    // Frontend mengirim path sebagai lokasi item.
     if (action === 'delete') {
         const target = getSafePath(id, relativePath);
 
@@ -741,7 +770,10 @@ function updateStartup(id, body) {
 
     const newId = `${type}-${port}`;
 
-    if (newId !== id && fs.existsSync(instanceFile(newId, 'type'))) {
+    if (
+        newId !== id &&
+        fs.existsSync(instanceFile(newId, 'type'))
+    ) {
         throw new Error('ID server baru sudah digunakan.');
     }
 
@@ -752,7 +784,6 @@ function updateStartup(id, body) {
         entry
     };
 
-    // Simpan menggunakan ID baru jika tipe atau port berubah.
     if (newId !== id) {
         for (const [key, value] of Object.entries(fields)) {
             writeFile(instanceFile(newId, key), value);
@@ -845,11 +876,15 @@ async function handleAPI(req, res, url) {
         const relativePath = url.searchParams.get('path') || '';
         const file = getSafePath(id, relativePath);
 
-        if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        if (!fs.existsSync(file)) {
             throw new Error('File tidak ditemukan.');
         }
 
-        const stats = fs.statSync(file);
+        const stats = fs.lstatSync(file);
+
+        if (stats.isSymbolicLink() || !stats.isFile()) {
+            throw new Error('Target bukan file biasa.');
+        }
 
         if (stats.size > MAX_FILE) {
             throw new Error('File terlalu besar untuk editor.');
@@ -902,9 +937,6 @@ async function handleAPI(req, res, url) {
     }
 
     // START SERVER
-    // Mendukung:
-    // { id: "node-3000" }
-    // atau konfigurasi server baru.
     if (pathname === '/api/start') {
         // START SERVER YANG SUDAH TERSIMPAN
         if (body.id) {
@@ -981,6 +1013,10 @@ async function handleAPI(req, res, url) {
                     `Server ${id} sudah terdaftar. Gunakan Start untuk menjalankannya kembali.`
                 );
             }
+
+            throw new Error(
+                `Konfigurasi ID ${id} sudah ada tetapi tidak valid.`
+            );
         }
 
         const result = runHosting('start', [
