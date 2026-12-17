@@ -101,10 +101,48 @@
                 </select>
 
                 <div class="file-actions">
-                    <button class="primary-btn" onclick="fileCreate('file')">+ New File</button>
-                    <button class="primary-btn" onclick="fileCreate('folder')">+ New Folder</button>
-                    <button class="refresh-btn" onclick="fileLoad()">↻ Refresh</button>
+                    <button class="primary-btn" onclick="fileCreate('file')">
+                        + New File
+                    </button>
+
+                    <button class="primary-btn" onclick="fileCreate('folder')">
+                        + New Folder
+                    </button>
+
+                    <button class="primary-btn" onclick="fileChooseUpload()">
+                        ↑ Upload Files
+                    </button>
+
+                    <button class="refresh-btn" onclick="fileLoad()">
+                        ↻ Refresh
+                    </button>
                 </div>
+
+                <!-- File picker Android / HP -->
+                <input
+                    type="file"
+                    id="file-upload-input"
+                    multiple
+                    hidden
+                >
+
+                <div id="upload-status" class="upload-status" hidden>
+                    <div class="upload-status-text">
+                        <span id="upload-status-label">Preparing upload...</span>
+                        <span id="upload-status-percent">0%</span>
+                    </div>
+
+                    <progress
+                        id="upload-progress"
+                        value="0"
+                        max="100"
+                    ></progress>
+                </div>
+
+                <p class="file-upload-info">
+                    Pilih satu atau beberapa file dari penyimpanan HP.
+                    File akan diunggah ke folder yang sedang dibuka.
+                </p>
             </div>
 
             <div class="file-location">
@@ -120,7 +158,9 @@
                 </div>
 
                 <div id="file-list">
-                    <div class="file-empty">Select a server to browse files.</div>
+                    <div class="file-empty">
+                        Select a server to browse files.
+                    </div>
                 </div>
             </div>
         </section>
@@ -175,14 +215,19 @@
                 <input id="server-port" type="number" value="3000">
 
                 <label>Directory</label>
-                <input id="server-directory" placeholder="/data/data/com.termux/files/home/my-app">
+                <input
+                    id="server-directory"
+                    placeholder="/data/data/com.termux/files/home/my-app"
+                >
 
                 <div id="entry-field">
                     <label>Entry Point</label>
                     <input id="server-entry" value="index.js">
                 </div>
 
-                <button class="primary-btn full" onclick="createServer()">Create Server</button>
+                <button class="primary-btn full" onclick="createServer()">
+                    Create Server
+                </button>
             </div>
         </section>
 
@@ -207,9 +252,15 @@
                 </div>
 
                 <label id="file-name-label">Name</label>
-                <input id="file-name-input" type="text" placeholder="Enter name">
+                <input
+                    id="file-name-input"
+                    type="text"
+                    placeholder="Enter name"
+                >
 
-                <button class="primary-btn full" onclick="fileNameSubmit()">Continue</button>
+                <button class="primary-btn full" onclick="fileNameSubmit()">
+                    Continue
+                </button>
             </div>
         </section>
 
