@@ -109,7 +109,12 @@
                     <button class="refresh-btn" onclick="fileLoad()">↻ Refresh</button>
                 </div>
 
-                <input type="file" id="file-upload-input" multiple hidden>
+                <input
+                    type="file"
+                    id="file-upload-input"
+                    multiple
+                    hidden
+                >
 
                 <div id="upload-status" class="upload-status" hidden>
                     <div class="upload-status-text">
@@ -136,6 +141,7 @@
                     <span>Type</span>
                     <span>Actions</span>
                 </div>
+
                 <div id="file-list">
                     <div class="file-empty">Select a server to browse files.</div>
                 </div>
@@ -180,17 +186,49 @@
                     <h2>Custom Commands</h2>
                     <p>Create and execute your own server commands.</p>
                 </div>
-                <button class="primary-btn" onclick="commandCreate()">+ Add Command</button>
+
+                <button
+                    class="primary-btn"
+                    id="command-add-button"
+                    onclick="commandCreate()"
+                >
+                    + Add Command
+                </button>
             </div>
 
             <div class="config-card">
                 <div class="config-info">
                     <strong>Command Manager</strong>
-                    <p>Commands are executed locally using the Termux user account.</p>
+                    <p>
+                        Commands are executed locally using the Termux user account.
+                    </p>
+                </div>
+
+                <div class="config-field">
+                    <label for="command-server">Select Server</label>
+                    <select id="command-server">
+                        <option value="">Select a server</option>
+                    </select>
+                    <small>
+                        Select the server where you want to manage custom commands.
+                    </small>
+                </div>
+
+                <div class="command-toolbar">
+                    <span id="command-server-info">No server selected</span>
+                    <button
+                        class="refresh-btn"
+                        type="button"
+                        onclick="commandLoad()"
+                    >
+                        ↻ Reload Commands
+                    </button>
                 </div>
 
                 <div id="custom-command-list" class="custom-command-list">
-                    <div class="file-empty">Loading custom commands...</div>
+                    <div class="file-empty">
+                        Select a server to load custom commands.
+                    </div>
                 </div>
             </div>
 
@@ -200,10 +238,26 @@
                         <h2>Command Output</h2>
                         <p>Execution results and command logs.</p>
                     </div>
-                    <button class="refresh-btn" onclick="commandClearOutput()">Clear Output</button>
+
+                    <button
+                        class="refresh-btn"
+                        onclick="commandClearOutput()"
+                    >
+                        Clear Output
+                    </button>
                 </div>
 
                 <pre id="command-output" class="command-output">No command executed yet.</pre>
+            </div>
+
+            <div class="config-card">
+                <div class="config-info">
+                    <strong>Security Notice</strong>
+                    <p>
+                        Custom commands run with your Termux user permissions.
+                        Only execute commands you trust.
+                    </p>
+                </div>
             </div>
         </section>
 
@@ -260,15 +314,27 @@
 
                     <div id="environment-list" class="environment-list"></div>
 
-                    <button class="secondary-btn" type="button" onclick="environmentAdd()">
+                    <button
+                        class="secondary-btn"
+                        type="button"
+                        onclick="environmentAdd()"
+                    >
                         + Add Variable
                     </button>
                 </div>
 
                 <div class="config-actions">
-                    <button class="primary-btn" onclick="startupSave()">Save Configuration</button>
-                    <button class="secondary-btn" onclick="startupLoad()">Reload Configuration</button>
-                    <button class="secondary-btn" onclick="startupInstall()">Run Install Command</button>
+                    <button class="primary-btn" onclick="startupSave()">
+                        Save Configuration
+                    </button>
+
+                    <button class="secondary-btn" onclick="startupLoad()">
+                        Reload Configuration
+                    </button>
+
+                    <button class="secondary-btn" onclick="startupInstall()">
+                        Run Install Command
+                    </button>
                 </div>
 
                 <div id="startup-status" class="config-status" hidden></div>
@@ -294,12 +360,18 @@
                 <input id="server-port" type="number" value="3000">
 
                 <label for="server-directory">Directory</label>
+
                 <div class="directory-input-group">
                     <input
                         id="server-directory"
                         placeholder="/data/data/com.termux/files/home/my-app"
                     >
-                    <button class="secondary-btn" type="button" onclick="directoryBrowse()">
+
+                    <button
+                        class="secondary-btn"
+                        type="button"
+                        onclick="directoryBrowse()"
+                    >
                         Browse
                     </button>
                 </div>
@@ -313,7 +385,10 @@
                     <input id="server-entry" value="index.js">
                 </div>
 
-                <button class="primary-btn full" onclick="createServer()">
+                <button
+                    class="primary-btn full"
+                    onclick="createServer()"
+                >
                     Create Server
                 </button>
             </div>
@@ -333,9 +408,26 @@
                 </div>
 
                 <div class="directory-navigation">
-                    <button class="secondary-btn" onclick="directoryGoHome()">Home</button>
-                    <button class="secondary-btn" onclick="directoryGoUp()">Up One Level</button>
-                    <button class="refresh-btn" onclick="directoryLoad()">Refresh</button>
+                    <button
+                        class="secondary-btn"
+                        onclick="directoryGoHome()"
+                    >
+                        Home
+                    </button>
+
+                    <button
+                        class="secondary-btn"
+                        onclick="directoryGoUp()"
+                    >
+                        Up One Level
+                    </button>
+
+                    <button
+                        class="refresh-btn"
+                        onclick="directoryLoad()"
+                    >
+                        Refresh
+                    </button>
                 </div>
 
                 <div id="directory-list" class="directory-list">
@@ -343,8 +435,19 @@
                 </div>
 
                 <div class="directory-footer">
-                    <button class="secondary-btn" onclick="directoryClose()">Cancel</button>
-                    <button class="primary-btn" onclick="directorySelect()">Select This Directory</button>
+                    <button
+                        class="secondary-btn"
+                        onclick="directoryClose()"
+                    >
+                        Cancel
+                    </button>
+
+                    <button
+                        class="primary-btn"
+                        onclick="directorySelect()"
+                    >
+                        Select This Directory
+                    </button>
                 </div>
             </div>
         </section>
@@ -360,10 +463,16 @@
                 <input id="command-id" type="hidden">
 
                 <label for="command-name">Command Name</label>
-                <input id="command-name" placeholder="Restart Application">
+                <input
+                    id="command-name"
+                    placeholder="Restart Application"
+                >
 
                 <label for="command-description">Description</label>
-                <input id="command-description" placeholder="Restart the application process">
+                <input
+                    id="command-description"
+                    placeholder="Restart the application process"
+                >
 
                 <label for="command-script">Command</label>
                 <textarea
@@ -373,7 +482,12 @@
                 ></textarea>
 
                 <div class="config-actions">
-                    <button class="primary-btn full" onclick="commandSave()">Save Command</button>
+                    <button
+                        class="primary-btn full"
+                        onclick="commandSave()"
+                    >
+                        Save Command
+                    </button>
                 </div>
             </div>
         </section>
@@ -385,6 +499,7 @@
                     <h2 id="console-title">Server Console</h2>
                     <button onclick="hideConsole()">✕</button>
                 </div>
+
                 <pre id="console-output">Loading logs...</pre>
             </div>
         </section>
@@ -398,13 +513,17 @@
                 </div>
 
                 <label id="file-name-label" for="file-name-input">Name</label>
+
                 <input
                     id="file-name-input"
                     type="text"
                     placeholder="Enter name"
                 >
 
-                <button class="primary-btn full" onclick="fileNameSubmit()">
+                <button
+                    class="primary-btn full"
+                    onclick="fileNameSubmit()"
+                >
                     Continue
                 </button>
             </div>
