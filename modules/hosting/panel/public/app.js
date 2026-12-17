@@ -13,6 +13,7 @@ let fileServerId = '';
 let currentPath = '';
 let editingFile = '';
 let fileNameAction = 'file';
+let uploadBusy = false;
 
 // ==========================================================
 // NOTIFICATION & API
@@ -36,9 +37,9 @@ async function api(url, options = {}) {
     const response = await fetch(url, {
         ...options,
         headers: {
-            ...(options.body ? {
-                'Content-Type': 'application/json'
-            } : {}),
+            ...(options.body && !(options.body instanceof FormData)
+                ? { 'Content-Type': 'application/json' }
+                : {}),
             ...(options.headers || {})
         }
     });
@@ -74,6 +75,10 @@ function escapeHTML(value) {
 
 function joinPath(base, name) {
     return base ? `${base}/${name}` : name;
+}
+
+function isZipFile(name) {
+    return String(name).toLowerCase().endsWith('.zip');
 }
 
 // ==========================================================
@@ -220,15 +225,10 @@ async function serverAction(action, id) {
             'dan file Termux tidak akan dihapus.\n\n' +
             'Server tidak akan dihentikan oleh aksi ini.';
 
-        if (!confirm(confirmation)) {
-            return;
-        }
+        if (!confirm(confirmation)) return;
 
     } else {
-        const confirmation =
-            `Yakin ingin ${labels[action]} server ${id}?`;
-
-        if (!confirm(confirmation)) {
+        if (!confirm(`Yakin ingin ${labels[action]} server ${id}?`)) {
             return;
         }
     }
@@ -461,7 +461,6 @@ function showFileManager(id) {
     }
 
     switchPage('files');
-
     fileLoad();
 }
 
@@ -494,7 +493,6 @@ function renderBreadcrumb() {
 
 function renderFiles(files) {
     const container = $('file-list');
-
     if (!container) return;
 
     if (!files.length) {
@@ -510,12 +508,16 @@ function renderFiles(files) {
         const name = escapeHTML(file.name);
         const isDirectory = file.type === 'directory';
         const isSymlink = file.type === 'symlink';
+        const isZip = !isDirectory && !isSymlink &&
+            isZipFile(file.name);
 
         const icon = isDirectory
             ? '📁'
             : isSymlink
                 ? '🔗'
-                : '📄';
+                : isZip
+                    ? '🗜️'
+                    : '📄';
 
         return `
             <div class="file-row">
@@ -533,7 +535,9 @@ function renderFiles(files) {
                             ? 'Folder'
                             : isSymlink
                                 ? 'Symlink'
-                                : formatSize(file.size)
+                                : isZip
+                                    ? 'ZIP Archive'
+                                    : formatSize(file.size)
                     }
                 </span>
 
@@ -542,6 +546,17 @@ function renderFiles(files) {
                         isSymlink
                             ? '<span>Protected</span>'
                             : `
+                                ${
+                                    isZip
+                                        ? `
+                                            <button
+                                                data-file-extract="${name}">
+                                                Extract
+                                            </button>
+                                        `
+                                        : ''
+                                }
+
                                 <button
                                     data-file-rename="${name}">
                                     Rename
@@ -562,24 +577,28 @@ function renderFiles(files) {
 function formatSize(bytes) {
     const size = Number(bytes) || 0;
 
-    if (size < 1024) {
-        return `${size} B`;
-    }
+    if (size < 1024) return `${size} B`;
 
     if (size < 1024 * 1024) {
         return `${(size / 1024).toFixed(1)} KB`;
     }
 
-    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+    if (size < 1024 * 1024 * 1024) {
+        return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 async function fileLoad() {
     if (!fileServerId) {
-        $('file-list').innerHTML = `
-            <div class="file-empty">
-                Pilih server terlebih dahulu.
-            </div>
-        `;
+        if ($('file-list')) {
+            $('file-list').innerHTML = `
+                <div class="file-empty">
+                    Pilih server terlebih dahulu.
+                </div>
+            `;
+        }
         return;
     }
 
@@ -610,6 +629,235 @@ async function fileLoad() {
                 ${escapeHTML(error.message)}
             </div>
         `;
+    }
+}
+
+// ==========================================================
+// UPLOAD FILES FROM PHONE
+// ==========================================================
+
+function fileChooseUpload() {
+    if (!fileServerId) {
+        notify('Pilih server terlebih dahulu.');
+        return;
+    }
+
+    if (uploadBusy) {
+        notify('Upload sedang berjalan.');
+        return;
+    }
+
+    const picker = $('file-upload-input');
+
+    if (!picker) {
+        notify('Input upload tidak ditemukan. Periksa index.html.');
+        return;
+    }
+
+    picker.value = '';
+    picker.click();
+}
+
+function setUploadProgress(percent, label) {
+    const status = $('upload-status');
+    const progress = $('upload-progress');
+    const percentLabel = $('upload-status-percent');
+    const statusLabel = $('upload-status-label');
+
+    if (status) status.hidden = false;
+
+    if (progress) {
+        progress.value = Math.max(0, Math.min(100, percent));
+    }
+
+    if (percentLabel) {
+        percentLabel.textContent =
+            `${Math.round(percent)}%`;
+    }
+
+    if (statusLabel) {
+        statusLabel.textContent = label;
+    }
+}
+
+function hideUploadProgress() {
+    const status = $('upload-status');
+    if (status) status.hidden = true;
+}
+
+async function uploadFiles(fileList) {
+    if (!fileServerId) {
+        notify('Pilih server terlebih dahulu.');
+        return;
+    }
+
+    if (uploadBusy) {
+        notify('Upload sedang berjalan.');
+        return;
+    }
+
+    const files = Array.from(fileList || []);
+
+    if (!files.length) return;
+
+    uploadBusy = true;
+
+    const uploadButton = document.querySelector(
+        '[onclick="fileChooseUpload()"]'
+    );
+
+    if (uploadButton) uploadButton.disabled = true;
+
+    try {
+        const formData = new FormData();
+
+        // Field "files" digunakan oleh endpoint multipart server.js.
+        for (const file of files) {
+            formData.append('files', file, file.name);
+        }
+
+        const query = new URLSearchParams({
+            path: currentPath
+        });
+
+        setUploadProgress(0, `Uploading ${files.length} file(s)...`);
+
+        const result = await uploadRequest(
+            `/api/upload/${encodeURIComponent(fileServerId)}?${query}`,
+            formData
+        );
+
+        setUploadProgress(
+            100,
+            result.message || 'Upload selesai.'
+        );
+
+        notify(
+            result.message ||
+            `${files.length} file berhasil di-upload.`
+        );
+
+        await fileLoad();
+
+    } catch (error) {
+        setUploadProgress(0, `Upload gagal: ${error.message}`);
+        notify(error.message);
+
+    } finally {
+        uploadBusy = false;
+
+        if (uploadButton) uploadButton.disabled = false;
+
+        setTimeout(hideUploadProgress, 3500);
+    }
+}
+
+function uploadRequest(url, formData) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+
+        xhr.open('POST', url, true);
+
+        xhr.upload.addEventListener('progress', event => {
+            if (!event.lengthComputable) return;
+
+            const percent = (event.loaded / event.total) * 100;
+
+            setUploadProgress(
+                percent,
+                `Uploading ${formatSize(event.loaded)} / ${formatSize(event.total)}`
+            );
+        });
+
+        xhr.addEventListener('load', () => {
+            let data;
+
+            try {
+                data = JSON.parse(xhr.responseText);
+            } catch {
+                reject(
+                    new Error(`Respons upload tidak valid (HTTP ${xhr.status}).`)
+                );
+                return;
+            }
+
+            if (xhr.status < 200 || xhr.status >= 300 || data.success === false) {
+                reject(
+                    new Error(
+                        data.message ||
+                        data.output ||
+                        `Upload gagal (HTTP ${xhr.status}).`
+                    )
+                );
+                return;
+            }
+
+            resolve(data);
+        });
+
+        xhr.addEventListener('error', () => {
+            reject(new Error('Koneksi terputus saat upload.'));
+        });
+
+        xhr.addEventListener('abort', () => {
+            reject(new Error('Upload dibatalkan.'));
+        });
+
+        xhr.send(formData);
+    });
+}
+
+// ==========================================================
+// EXTRACT ZIP
+// ==========================================================
+
+async function extractZip(name) {
+    if (!fileServerId) {
+        notify('Pilih server terlebih dahulu.');
+        return;
+    }
+
+    const archivePath = joinPath(currentPath, name);
+
+    if (!confirm(
+        `Ekstrak arsip "${name}" ke folder saat ini?\n\n` +
+        `Lokasi: /${currentPath}\n\n` +
+        'File yang sudah ada mungkin akan tertimpa jika server mengizinkan.'
+    )) {
+        return;
+    }
+
+    const buttons = Array.from(
+        document.querySelectorAll('[data-file-extract]')
+    );
+
+    buttons.forEach(button => {
+        button.disabled = true;
+    });
+
+    try {
+        const data = await api(
+            `/api/files/${encodeURIComponent(fileServerId)}`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    action: 'extract',
+                    path: archivePath
+                })
+            }
+        );
+
+        notify(data.message || `Berhasil mengekstrak ${name}.`);
+
+        await fileLoad();
+
+    } catch (error) {
+        notify(`Extract gagal: ${error.message}`);
+
+    } finally {
+        buttons.forEach(button => {
+            button.disabled = false;
+        });
     }
 }
 
@@ -727,6 +975,11 @@ function closeEditor() {
 // ==========================================================
 
 function fileCreate(type) {
+    if (!fileServerId) {
+        notify('Pilih server terlebih dahulu.');
+        return;
+    }
+
     fileNameAction = type;
 
     $('file-name-title').textContent =
@@ -799,9 +1052,7 @@ async function renameFile(oldName) {
         oldName
     );
 
-    if (newName === null || newName.trim() === '') {
-        return;
-    }
+    if (newName === null || newName.trim() === '') return;
 
     const name = newName.trim();
 
@@ -909,7 +1160,7 @@ function bindEvents() {
         });
     });
 
-    // Server actions: one delegated listener only
+    // Server actions
     document.addEventListener('click', event => {
         const button = event.target.closest('[data-action]');
 
@@ -935,10 +1186,22 @@ function bindEvents() {
         fileLoad();
     });
 
+    // Upload picker
+    $('file-upload-input').addEventListener('change', event => {
+        uploadFiles(event.target.files);
+    });
+
+    // File Manager actions
     $('file-list').addEventListener('click', event => {
         const open = event.target.closest('[data-file-open]');
         const rename = event.target.closest('[data-file-rename]');
         const remove = event.target.closest('[data-file-delete]');
+        const extract = event.target.closest('[data-file-extract]');
+
+        if (extract) {
+            extractZip(extract.dataset.fileExtract);
+            return;
+        }
 
         if (open) {
             const name = open.dataset.fileOpen;
@@ -1035,6 +1298,7 @@ window.serverAction = serverAction;
 
 window.fileLoad = fileLoad;
 window.fileCreate = fileCreate;
+window.fileChooseUpload = fileChooseUpload;
 window.fileNameClose = fileNameClose;
 window.fileNameSubmit = fileNameSubmit;
 window.saveFile = saveFile;
