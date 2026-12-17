@@ -72,14 +72,16 @@ lunex_help() {
 
   EXAMPLES
 
-  lx hosting start python 8080 .
-  lx hosting start php 8000 .
-  lx hosting start node 3000 ~/STM-BOOMBOX index.js
+  lx hosting start python 8080 <directory>
+  lx hosting start php 8000 <directory>
+  lx hosting start node 3000 <directory> <entry-file>
 
   lx hosting list
-  lx hosting logs node-3000
-  lx hosting stop node-3000
+  lx hosting logs <server-id>
+  lx hosting stop <server-id>
+  lx hosting restart <server-id>
 
+  lx hosting panel
   lx hosting panel
 
   UPDATE
