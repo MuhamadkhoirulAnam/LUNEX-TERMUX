@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10131b">
+    <title>LUNEX Hosting Panel</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-icon">L</div>
+            <div>
+                <strong>LUNEX</strong>
+                <small>HOSTING PANEL</small>
+            </div>
+        </div>
+
+        <nav>
+            <button class="nav-item active" data-page="dashboard">▦ Dashboard</button>
+            <button class="nav-item" data-page="servers">▣ Servers</button>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <span class="online-dot"></span>
+            Local Environment
+        </div>
+    </aside>
+
+    <main class="main">
+        <header class="topbar">
+            <div>
+                <h1 id="page-title">Dashboard</h1>
+                <p>Manage your local hosting environment.</p>
+            </div>
+            <button class="refresh-btn" onclick="loadData()">↻ Refresh</button>
+        </header>
+
+        <section id="dashboard-page">
+            <div class="stats">
+                <article class="stat-card">
+                    <span>Total Servers</span>
+                    <strong id="total">0</strong>
+                    <small>Registered servers</small>
+                </article>
+
+                <article class="stat-card">
+                    <span>Running Servers</span>
+                    <strong id="running">0</strong>
+                    <small>Currently active</small>
+                </article>
+
+                <article class="stat-card">
+                    <span>Panel Status</span>
+                    <strong class="status-text">Online</strong>
+                    <small>127.0.0.1:8080</small>
+                </article>
+            </div>
+
+            <div class="section-heading">
+                <div>
+                    <h2>Your Servers</h2>
+                    <p>Manage your registered applications.</p>
+                </div>
+                <button class="primary-btn" onclick="showCreate()">+ Create Server</button>
+            </div>
+
+            <div id="server-list" class="server-list"></div>
+        </section>
+
+        <section id="servers-page" hidden>
+            <div class="section-heading">
+                <div>
+                    <h2>All Servers</h2>
+                    <p>All registered hosting processes.</p>
+                </div>
+                <button class="primary-btn" onclick="showCreate()">+ Create Server</button>
+            </div>
+            <div id="all-server-list" class="server-list"></div>
+        </section>
+
+        <section id="create-panel" class="modal" hidden>
+            <div class="modal-content">
+                <div class="modal-heading">
+                    <h2>Create Server</h2>
+                    <button onclick="hideCreate()">✕</button>
+                </div>
+
+                <label>Server Type</label>
+                <select id="server-type">
+                    <option value="node">Node.js</option>
+                    <option value="python">Python</option>
+                    <option value="php">PHP</option>
+                </select>
+
+                <label>Port</label>
+                <input id="server-port" type="number" value="3000">
+
+                <label>Directory</label>
+                <input id="server-directory" placeholder="/data/data/com.termux/files/home/my-app">
+
+                <div id="entry-field">
+                    <label>Entry Point</label>
+                    <input id="server-entry" value="index.js">
+                </div>
+
+                <button class="primary-btn full" onclick="createServer()">Create Server</button>
+            </div>
+        </section>
+
+        <section id="console-panel" class="modal" hidden>
+            <div class="modal-content console-modal">
+                <div class="modal-heading">
+                    <h2 id="console-title">Server Console</h2>
+                    <button onclick="hideConsole()">✕</button>
+                </div>
+                <pre id="console-output">Loading logs...</pre>
+            </div>
+        </section>
+
+        <footer>
+            LUNEX TERMINAL · LOCAL HOSTING ENVIRONMENT
+        </footer>
+    </main>
+
+    <div id="toast" class="toast"></div>
+    <script src="app.js"></script>
+</body>
+</html>
