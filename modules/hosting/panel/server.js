@@ -16,7 +16,7 @@ const LOGS_DIR = path.join(DATA_DIR, 'logs');
 
 const HOST = '127.0.0.1';
 const PORT = 8080;
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 const MAX_BODY = 1024 * 1024;
 const MAX_FILE = 512 * 1024;
@@ -66,8 +66,16 @@ function getInstance(id) {
     if (!safeId(id)) return null;
 
     const directory = readFile(instanceFile(id, 'directory'));
+    const type = readFile(instanceFile(id, 'type'));
+    const port = readFile(instanceFile(id, 'port'));
 
-    if (!directory || !fs.existsSync(directory)) {
+    if (
+        !directory ||
+        !type ||
+        !port ||
+        !fs.existsSync(directory) ||
+        !fs.statSync(directory).isDirectory()
+    ) {
         return null;
     }
 
@@ -75,8 +83,8 @@ function getInstance(id) {
         id,
         pid: readFile(instanceFile(id, 'pid')),
         signature: readFile(instanceFile(id, 'signature')),
-        type: readFile(instanceFile(id, 'type')),
-        port: readFile(instanceFile(id, 'port')),
+        type,
+        port,
         directory: path.resolve(directory),
         entry: readFile(instanceFile(id, 'entry'))
     };
@@ -106,6 +114,8 @@ function isRunning(id) {
     }
 }
 
+// Membaca konfigurasi .type, bukan .pid.
+// Dengan begitu server STOPPED tetap terdaftar.
 function getServers() {
     let files = [];
 
@@ -114,9 +124,9 @@ function getServers() {
     } catch {}
 
     return files
-        .filter(file => file.endsWith('.pid'))
+        .filter(file => file.endsWith('.type'))
         .map(file => {
-            const id = file.slice(0, -4);
+            const id = file.slice(0, -5);
             const instance = getInstance(id);
 
             if (!instance) return null;
@@ -126,7 +136,8 @@ function getServers() {
                 status: isRunning(id) ? 'running' : 'stopped'
             };
         })
-        .filter(Boolean);
+        .filter(Boolean)
+        .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function sendJSON(res, status, data) {
@@ -271,6 +282,22 @@ function getSafePath(id, relativePath = '') {
     return requested;
 }
 
+function validateItemName(name) {
+    if (
+        typeof name !== 'string' ||
+        !name.trim() ||
+        name === '.' ||
+        name === '..' ||
+        name.includes('/') ||
+        name.includes('\\') ||
+        name.includes('\0')
+    ) {
+        throw new Error('Nama file atau folder tidak valid.');
+    }
+
+    return name.trim();
+}
+
 function listFiles(id, relativePath = '') {
     const directory = getSafePath(id, relativePath);
 
@@ -304,6 +331,159 @@ function listFiles(id, relativePath = '') {
     });
 }
 
+function handleFileAction(id, body) {
+    const relativePath = String(body.path || '');
+    const action = body.action;
+
+    const base = getSafePath(id, '');
+    const currentDirectory = getSafePath(id, relativePath);
+
+    if (!fs.statSync(currentDirectory).isDirectory()) {
+        throw new Error('Direktori tujuan tidak valid.');
+    }
+
+    // CREATE FILE
+    if (action === 'create') {
+        const name = validateItemName(body.name);
+        const target = getSafePath(
+            id,
+            path.join(relativePath, name)
+        );
+
+        if (fs.existsSync(target)) {
+            throw new Error('File sudah ada.');
+        }
+
+        fs.writeFileSync(target, '', { flag: 'wx' });
+
+        return {
+            success: true,
+            message: 'File berhasil dibuat.'
+        };
+    }
+
+    // CREATE DIRECTORY
+    if (action === 'mkdir') {
+        const name = validateItemName(body.name);
+        const target = getSafePath(
+            id,
+            path.join(relativePath, name)
+        );
+
+        if (fs.existsSync(target)) {
+            throw new Error('Folder sudah ada.');
+        }
+
+        fs.mkdirSync(target);
+
+        return {
+            success: true,
+            message: 'Folder berhasil dibuat.'
+        };
+    }
+
+    // SAVE FILE
+    if (action === 'save') {
+        const target = getSafePath(id, relativePath);
+
+        if (
+            !fs.existsSync(target) ||
+            !fs.statSync(target).isFile()
+        ) {
+            throw new Error('File tidak ditemukan.');
+        }
+
+        if (
+            typeof body.content !== 'string' ||
+            Buffer.byteLength(body.content) > MAX_FILE
+        ) {
+            throw new Error('Konten file tidak valid atau terlalu besar.');
+        }
+
+        fs.writeFileSync(target, body.content, 'utf8');
+
+        return {
+            success: true,
+            message: 'File berhasil disimpan.'
+        };
+    }
+
+    // RENAME FILE OR DIRECTORY
+    if (action === 'rename') {
+        const oldName = validateItemName(
+            body.oldName || body.old_name || body.name
+        );
+
+        const newName = validateItemName(
+            body.newName || body.new_name
+        );
+
+        const oldPath = getSafePath(
+            id,
+            path.join(relativePath, oldName)
+        );
+
+        const newPath = getSafePath(
+            id,
+            path.join(relativePath, newName)
+        );
+
+        if (!fs.existsSync(oldPath)) {
+            throw new Error('Item yang akan diubah namanya tidak ditemukan.');
+        }
+
+        if (oldPath === base) {
+            throw new Error('Tidak dapat mengubah nama direktori utama.');
+        }
+
+        if (fs.existsSync(newPath)) {
+            throw new Error('Nama tujuan sudah digunakan.');
+        }
+
+        if (fs.lstatSync(oldPath).isSymbolicLink()) {
+            throw new Error('Rename symlink tidak diizinkan.');
+        }
+
+        fs.renameSync(oldPath, newPath);
+
+        return {
+            success: true,
+            message: 'Nama item berhasil diubah.'
+        };
+    }
+
+    // DELETE FILE OR DIRECTORY
+    if (action === 'delete') {
+        const target = getSafePath(id, relativePath);
+
+        if (target === base) {
+            throw new Error('Tidak dapat menghapus direktori utama.');
+        }
+
+        if (!fs.existsSync(target)) {
+            throw new Error('File atau folder tidak ditemukan.');
+        }
+
+        const stats = fs.lstatSync(target);
+
+        if (stats.isSymbolicLink()) {
+            throw new Error('Penghapusan symlink tidak diizinkan.');
+        }
+
+        fs.rmSync(target, {
+            recursive: true,
+            force: false
+        });
+
+        return {
+            success: true,
+            message: 'Item berhasil dihapus.'
+        };
+    }
+
+    throw new Error('Aksi File Manager tidak dikenal.');
+}
+
 // ----------------------------------------------------------
 // RESOURCE MONITOR
 // ----------------------------------------------------------
@@ -317,7 +497,9 @@ function getMemory() {
         total,
         free,
         used,
-        usage: total ? Number((used / total * 100).toFixed(2)) : 0
+        usage: total
+            ? Number((used / total * 100).toFixed(2))
+            : 0
     };
 }
 
@@ -386,40 +568,34 @@ function getDisk() {
     const used = Number(columns[2]) * 1024;
     const available = Number(columns[3]) * 1024;
 
+    if (
+        !Number.isFinite(total) ||
+        !Number.isFinite(used) ||
+        !Number.isFinite(available)
+    ) {
+        return null;
+    }
+
     return {
         total,
         used,
         available,
-        usage: total ? Number((used / total * 100).toFixed(2)) : 0
+        usage: total
+            ? Number((used / total * 100).toFixed(2))
+            : 0
     };
-}
-
-function getProcessMemory(pid) {
-    if (!/^\d+$/.test(String(pid))) return null;
-
-    try {
-        const status = fs.readFileSync(
-            `/proc/${pid}/status`,
-            'utf8'
-        );
-
-        const match = status.match(/^VmRSS:\s+(\d+)\s+kB/im);
-
-        return match ? Number(match[1]) * 1024 : null;
-    } catch {
-        return null;
-    }
 }
 
 function getResources() {
     const memory = getMemory();
     const disk = getDisk();
+    const cpus = os.cpus();
 
     return {
         cpu: {
             usage: getCPUUsage(),
-            cores: os.cpus().length,
-            model: os.cpus()[0]?.model || 'Unknown'
+            cores: cpus.length,
+            model: cpus[0]?.model || 'Unknown'
         },
         memory,
         disk,
@@ -461,7 +637,9 @@ function sendConsoleInput(id, input) {
     const fifo = instanceFile(id, 'stdin');
 
     if (!fs.existsSync(fifo)) {
-        throw new Error('Saluran Console belum tersedia. Restart server dengan Hosting Center versi terbaru.');
+        throw new Error(
+            'Console interaktif belum tersedia. Server saat ini menggunakan stdin /dev/null.'
+        );
     }
 
     const stats = fs.lstatSync(fifo);
@@ -472,7 +650,13 @@ function sendConsoleInput(id, input) {
 
     const result = spawnSync(
         'bash',
-        ['-c', 'printf "%s\\n" "$1" > "$2"', 'lunex-console', input, fifo],
+        [
+            '-c',
+            'printf "%s\\n" "$1" > "$2"',
+            'lunex-console',
+            input,
+            fifo
+        ],
         {
             encoding: 'utf8',
             timeout: 3000
@@ -555,10 +739,9 @@ function updateStartup(id, body) {
         throw new Error('Entry file tidak valid.');
     }
 
-    const oldId = instance.id;
     const newId = `${type}-${port}`;
 
-    if (oldId !== newId && fs.existsSync(instanceFile(newId, 'pid'))) {
+    if (newId !== id && fs.existsSync(instanceFile(newId, 'type'))) {
         throw new Error('ID server baru sudah digunakan.');
     }
 
@@ -569,15 +752,28 @@ function updateStartup(id, body) {
         entry
     };
 
-    for (const [key, value] of Object.entries(fields)) {
-        writeFile(instanceFile(oldId, key), value);
+    // Simpan menggunakan ID baru jika tipe atau port berubah.
+    if (newId !== id) {
+        for (const [key, value] of Object.entries(fields)) {
+            writeFile(instanceFile(newId, key), value);
+        }
+
+        for (const extension of ['type', 'port', 'directory', 'entry']) {
+            try {
+                fs.unlinkSync(instanceFile(id, extension));
+            } catch {}
+        }
+    } else {
+        for (const [key, value] of Object.entries(fields)) {
+            writeFile(instanceFile(id, key), value);
+        }
     }
 
     return {
         success: true,
-        id: oldId,
+        id: newId,
         configuration: fields,
-        message: 'Konfigurasi tersimpan. Gunakan Restart untuk menerapkan perubahan.'
+        message: 'Konfigurasi tersimpan.'
     };
 }
 
@@ -588,6 +784,7 @@ function updateStartup(id, body) {
 async function handleAPI(req, res, url) {
     const pathname = url.pathname;
 
+    // STATUS
     if (req.method === 'GET' && pathname === '/api/status') {
         const servers = getServers();
 
@@ -599,10 +796,12 @@ async function handleAPI(req, res, url) {
             platform: os.platform(),
             total: servers.length,
             running: servers.filter(s => s.status === 'running').length,
+            stopped: servers.filter(s => s.status === 'stopped').length,
             servers
         });
     }
 
+    // RESOURCES
     if (req.method === 'GET' && pathname === '/api/resources') {
         return sendJSON(res, 200, {
             success: true,
@@ -610,6 +809,7 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // LOGS
     let match = pathname.match(/^\/api\/logs\/([a-zA-Z0-9_-]+)$/);
 
     if (req.method === 'GET' && match) {
@@ -622,6 +822,7 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // FILE LIST
     match = pathname.match(/^\/api\/files\/([a-zA-Z0-9_-]+)$/);
 
     if (req.method === 'GET' && match) {
@@ -636,6 +837,7 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // READ FILE
     match = pathname.match(/^\/api\/file\/([a-zA-Z0-9_-]+)$/);
 
     if (req.method === 'GET' && match) {
@@ -660,6 +862,7 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // GET STARTUP
     match = pathname.match(/^\/api\/startup\/([a-zA-Z0-9_-]+)$/);
 
     if (req.method === 'GET' && match) {
@@ -676,6 +879,7 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // LOCAL ORIGIN CHECK
     if (
         req.headers.origin &&
         req.headers.origin !== `http://${HOST}:${PORT}`
@@ -697,7 +901,42 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // START SERVER
+    // Mendukung:
+    // { id: "node-3000" }
+    // atau konfigurasi server baru.
     if (pathname === '/api/start') {
+        // START SERVER YANG SUDAH TERSIMPAN
+        if (body.id) {
+            if (!safeId(body.id)) {
+                throw new Error('ID server tidak valid.');
+            }
+
+            const instance = getInstance(body.id);
+
+            if (!instance) {
+                throw new Error('Konfigurasi server tidak ditemukan.');
+            }
+
+            if (isRunning(body.id)) {
+                throw new Error('Server sudah berjalan.');
+            }
+
+            const result = runHosting('start', [
+                instance.type,
+                instance.port,
+                instance.directory,
+                instance.entry
+            ]);
+
+            return sendJSON(
+                res,
+                result.success ? 200 : 400,
+                result
+            );
+        }
+
+        // CREATE AND START SERVER BARU
         const type = body.type;
         const port = String(body.port || '');
         const directory = path.resolve(String(body.directory || ''));
@@ -722,6 +961,7 @@ async function handleAPI(req, res, url) {
         if (
             type === 'node' &&
             (
+                !entry ||
                 entry.includes('/') ||
                 entry.includes('\\') ||
                 entry === '.' ||
@@ -731,6 +971,18 @@ async function handleAPI(req, res, url) {
             throw new Error('Entry point tidak valid.');
         }
 
+        const id = `${type}-${port}`;
+
+        if (fs.existsSync(instanceFile(id, 'type'))) {
+            const existing = getInstance(id);
+
+            if (existing) {
+                throw new Error(
+                    `Server ${id} sudah terdaftar. Gunakan Start untuk menjalankannya kembali.`
+                );
+            }
+        }
+
         const result = runHosting('start', [
             type,
             port,
@@ -738,9 +990,14 @@ async function handleAPI(req, res, url) {
             entry
         ]);
 
-        return sendJSON(res, result.success ? 200 : 400, result);
+        return sendJSON(
+            res,
+            result.success ? 200 : 400,
+            result
+        );
     }
 
+    // STOP / RESTART
     match = pathname.match(/^\/api\/(stop|restart)$/);
 
     if (match) {
@@ -748,11 +1005,22 @@ async function handleAPI(req, res, url) {
             throw new Error('ID server tidak valid.');
         }
 
+        const instance = getInstance(body.id);
+
+        if (!instance) {
+            throw new Error('Server tidak ditemukan.');
+        }
+
         const result = runHosting(match[1], [body.id]);
 
-        return sendJSON(res, result.success ? 200 : 400, result);
+        return sendJSON(
+            res,
+            result.success ? 200 : 400,
+            result
+        );
     }
 
+    // CONSOLE INPUT
     match = pathname.match(/^\/api\/console\/([a-zA-Z0-9_-]+)$/);
 
     if (match) {
@@ -764,82 +1032,24 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // UPDATE STARTUP
     match = pathname.match(/^\/api\/startup\/([a-zA-Z0-9_-]+)$/);
 
     if (match) {
-        return sendJSON(res, 200, updateStartup(match[1], body));
+        return sendJSON(
+            res,
+            200,
+            updateStartup(match[1], body)
+        );
     }
 
+    // FILE MANAGER ACTIONS
     match = pathname.match(/^\/api\/files\/([a-zA-Z0-9_-]+)$/);
 
     if (match) {
-        const id = match[1];
-        const relativePath = String(body.path || '');
-        const action = body.action;
+        const result = handleFileAction(match[1], body);
 
-        if (action === 'create') {
-            const target = getSafePath(id, path.join(relativePath, String(body.name || '')));
-
-            if (fs.existsSync(target)) {
-                throw new Error('File sudah ada.');
-            }
-
-            fs.writeFileSync(target, '', { flag: 'wx' });
-
-            return sendJSON(res, 200, {
-                success: true,
-                message: 'File berhasil dibuat.'
-            });
-        }
-
-        if (action === 'save') {
-            const target = getSafePath(id, relativePath);
-
-            if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-                throw new Error('File tidak ditemukan.');
-            }
-
-            if (typeof body.content !== 'string' || Buffer.byteLength(body.content) > MAX_FILE) {
-                throw new Error('Konten file tidak valid atau terlalu besar.');
-            }
-
-            fs.writeFileSync(target, body.content, 'utf8');
-
-            return sendJSON(res, 200, {
-                success: true,
-                message: 'File berhasil disimpan.'
-            });
-        }
-
-        if (action === 'delete') {
-            const target = getSafePath(id, relativePath);
-
-            if (target === getSafePath(id, '')) {
-                throw new Error('Tidak dapat menghapus direktori utama.');
-            }
-
-            if (!fs.existsSync(target)) {
-                throw new Error('File tidak ditemukan.');
-            }
-
-            const stats = fs.lstatSync(target);
-
-            if (stats.isSymbolicLink()) {
-                throw new Error('Penghapusan symlink tidak diizinkan.');
-            }
-
-            fs.rmSync(target, {
-                recursive: true,
-                force: false
-            });
-
-            return sendJSON(res, 200, {
-                success: true,
-                message: 'Item berhasil dihapus.'
-            });
-        }
-
-        throw new Error('Aksi File Manager tidak dikenal.');
+        return sendJSON(res, 200, result);
     }
 
     return sendJSON(res, 404, {
@@ -886,7 +1096,7 @@ const server = http.createServer(async (req, res) => {
         } catch (error) {
             sendJSON(res, 400, {
                 success: false,
-                message: error.message
+                message: error.message || 'Terjadi kesalahan.'
             });
         }
 
@@ -931,7 +1141,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-    console.log(`[LUNEX PANEL V${VERSION}] Running at http://${HOST}:${PORT}`);
+    console.log(
+        `[LUNEX PANEL V${VERSION}] Running at http://${HOST}:${PORT}`
+    );
 });
 
 server.on('error', error => {
