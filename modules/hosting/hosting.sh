@@ -1,4 +1,3 @@
-
 #!/data/data/com.termux/files/usr/bin/bash
 
 # ==========================================================
@@ -68,7 +67,7 @@ hosting_is_running() {
 }
 
 # Hanya menghapus data runtime.
-# Konfigurasi server TIDAK dihapus saat Stop.
+# File konfigurasi server tidak pernah dihapus oleh fungsi ini.
 hosting_cleanup() {
     local id="$1"
 
@@ -162,6 +161,21 @@ hosting_config_exists() {
        -f "$HOSTING_INSTANCES/$id.directory" ]]
 }
 
+hosting_read_config() {
+    local id="$1"
+
+    hosting_config_exists "$id" || return 1
+
+    HOSTING_CONFIG_TYPE="$(cat "$HOSTING_INSTANCES/$id.type" 2>/dev/null)"
+    HOSTING_CONFIG_PORT="$(cat "$HOSTING_INSTANCES/$id.port" 2>/dev/null)"
+    HOSTING_CONFIG_DIRECTORY="$(cat "$HOSTING_INSTANCES/$id.directory" 2>/dev/null)"
+    HOSTING_CONFIG_ENTRY="$(cat "$HOSTING_INSTANCES/$id.entry" 2>/dev/null)"
+
+    [[ -n "$HOSTING_CONFIG_TYPE" &&
+       -n "$HOSTING_CONFIG_PORT" &&
+       -n "$HOSTING_CONFIG_DIRECTORY" ]]
+}
+
 # ----------------------------------------------------------
 # START SERVER
 # ----------------------------------------------------------
@@ -193,14 +207,6 @@ hosting_start() {
     local pid_file="$HOSTING_INSTANCES/$id.pid"
     local signature=""
     local -a server_command
-
-    if hosting_is_running "$id"; then
-        hosting_error "Server $id sudah berjalan."
-        return 1
-    fi
-
-    # Bersihkan data proses lama, bukan konfigurasi.
-    hosting_cleanup "$id"
 
     case "$type" in
         python)
@@ -247,13 +253,19 @@ hosting_start() {
             ;;
     esac
 
-    # Simpan konfigurasi sebelum menjalankan proses.
+    if hosting_is_running "$id"; then
+        hosting_error "Server $id sudah berjalan."
+        return 1
+    fi
+
+    # Bersihkan data proses lama saja.
+    hosting_cleanup "$id"
+
+    # Konfigurasi disimpan sebelum proses dijalankan.
     hosting_save_config "$id" "$type" "$port" "$directory" "$entry"
 
     : > "$log_file"
 
-    # Tidak menggunakan FIFO.
-    # Stdin server diarahkan ke /dev/null.
     (
         cd "$directory" || exit 1
 
@@ -324,18 +336,25 @@ hosting_stop() {
 
     hosting_require_id "$id" || return 1
 
+    if ! hosting_config_exists "$id"; then
+        hosting_error "Konfigurasi server tidak ditemukan: $id"
+        return 1
+    fi
+
     if ! hosting_is_running "$id"; then
+        # Hanya membersihkan file runtime.
+        # File konfigurasi tidak disentuh.
         hosting_cleanup "$id"
-        hosting_error "Server $id tidak sedang berjalan."
+
+        hosting_error "Server $id sudah berhenti. Konfigurasi tetap tersimpan."
         return 1
     fi
 
     local pid
     pid="$(hosting_get_pid "$id")"
 
-    # Verifikasi ulang sebelum mengirim signal.
+    # Verifikasi identitas proses sebelum menghentikan.
     if ! hosting_is_running "$id"; then
-        hosting_cleanup "$id"
         hosting_error "Identitas proses berubah. Server tidak dihentikan."
         return 1
     fi
@@ -357,7 +376,11 @@ hosting_stop() {
     done
 
     if hosting_is_running "$id"; then
-        kill -9 "$pid" 2>/dev/null
+        # Verifikasi ulang sebelum force kill.
+        if hosting_is_running "$id"; then
+            kill -9 "$pid" 2>/dev/null
+        fi
+
         sleep 1
     fi
 
@@ -366,11 +389,12 @@ hosting_stop() {
         return 1
     fi
 
-    # Hanya runtime yang dihapus.
-    # File konfigurasi tetap tersedia untuk Restart.
+    # Hapus PID dan signature saja.
+    # Konfigurasi .type/.port/.directory/.entry tetap ada.
     hosting_cleanup "$id"
 
     hosting_success "Server $id berhasil dihentikan."
+    echo "Konfigurasi server tetap tersimpan."
 }
 
 # ----------------------------------------------------------
@@ -383,7 +407,6 @@ hosting_list() {
     local found=0
     local file id pid port type directory
 
-    # Membaca file .type agar server STOPPED tetap terdaftar.
     for file in "$HOSTING_INSTANCES"/*.type; do
         [[ -f "$file" ]] || continue
 
@@ -449,22 +472,15 @@ hosting_restart() {
 
     hosting_require_id "$id" || return 1
 
-    local type port directory entry
-
-    if ! hosting_config_exists "$id"; then
-        hosting_error "Konfigurasi server tidak ditemukan: $id"
+    if ! hosting_read_config "$id"; then
+        hosting_error "Konfigurasi server tidak ditemukan atau tidak lengkap: $id"
         return 1
     fi
 
-    type="$(cat "$HOSTING_INSTANCES/$id.type" 2>/dev/null)"
-    port="$(cat "$HOSTING_INSTANCES/$id.port" 2>/dev/null)"
-    directory="$(cat "$HOSTING_INSTANCES/$id.directory" 2>/dev/null)"
-    entry="$(cat "$HOSTING_INSTANCES/$id.entry" 2>/dev/null)"
-
-    if [[ -z "$type" || -z "$port" || -z "$directory" ]]; then
-        hosting_error "Informasi server tidak lengkap."
-        return 1
-    fi
+    local type="$HOSTING_CONFIG_TYPE"
+    local port="$HOSTING_CONFIG_PORT"
+    local directory="$HOSTING_CONFIG_DIRECTORY"
+    local entry="$HOSTING_CONFIG_ENTRY"
 
     if [[ "$type" == "node" && -z "$entry" ]]; then
         hosting_error "Entry point Node.js tidak tersimpan."
