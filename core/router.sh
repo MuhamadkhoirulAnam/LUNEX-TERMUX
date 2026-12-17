@@ -13,48 +13,47 @@ lunex_help() {
     ui_title "LUNEX COMMAND REFERENCE"
 
     cat <<'EOF'
-  LUNEX MAIN COMMANDS
+  LUNEX TERMINAL
 
-  lunex                 Open dashboard
-  lunex dashboard       Dashboard
-  lunex info            Device information
-  lunex monitor         System monitor
-  lunex dev             Developer center
-  lunex packages        Package center
-  lunex network         Network center
-  lunex doctor          System diagnostics
-  lunex update          Update LUNEX
-  lunex version         Version information
-  lunex help            Command reference
+  lx                         Open dashboard
+  lx dashboard               Dashboard
+  lx info                    Device information
+  lx monitor                 System monitor
+  lx dev                     Developer center
+  lx packages                Package center
+  lx network                 Network center
+  lx doctor                  System diagnostics
+  lx update                  Update LUNEX
+  lx version                 Version information
+  lx help                    Command reference
 
-  LOCAL HOSTING
+  HOSTING CENTER
 
-  lx h                  Hosting Center
-  lx h start            Start a local server
-  lx h stop             Stop a local server
-  lx h restart          Restart a local server
-  lx h list             List running servers
-  lx h logs             View server logs
+  lx hosting                 Open Hosting Center
+  lx hosting start           Start server
+  lx hosting stop ID         Stop server
+  lx hosting restart ID      Restart server
+  lx hosting list            List servers
+  lx hosting logs ID         View server logs
 
-  HOSTING SHORTCUTS
+  SERVER TYPES
 
-  lx s                  Server Manager
-  lx web                Website Hosting
-  lx bot                Bot Manager
-  lx db                 Database Manager
-  lx t                  Tunnel Manager
-  lx b                  Backup Manager
+  lx hosting start python PORT DIRECTORY
+  lx hosting start php PORT DIRECTORY
+  lx hosting start node PORT DIRECTORY
 
-  OTHER SHORT COMMANDS
+  EXAMPLES
 
-  lx i                  System Information
-  lx m                  System Monitor
-  lx d                  Developer Center
-  lx p                  Package Center
-  lx n                  Network Center
-  lx fix                System Diagnostics
-  lx up                 Update LUNEX
+  lx hosting start python 8080 .
+  lx hosting start php 8000 .
+  lx hosting start node 3000 .
 
+  NOTE
+
+  Only the main command has a short alias:
+  lunex = lx
+
+  All subcommands use their full names.
 EOF
 }
 
@@ -63,32 +62,7 @@ EOF
 # ----------------------------------------------------------
 
 lunex_version() {
-    echo "${LUNEX_NAME:-LUNEX Terminal} v${LUNEX_VERSION:-1.0.0}"
-}
-
-# ----------------------------------------------------------
-# HOSTING CENTER
-# ----------------------------------------------------------
-
-lunex_hosting() {
-    local hosting_file="$LUNEX_ROOT/modules/hosting/hosting.sh"
-
-    if [[ ! -f "$hosting_file" ]]; then
-        ui_error "Hosting Center module not found."
-        return 1
-    fi
-
-    source "$hosting_file" || {
-        ui_error "Failed to load Hosting Center."
-        return 1
-    }
-
-    if ! declare -F hosting_command >/dev/null 2>&1; then
-        ui_error "Function hosting_command is not implemented."
-        return 1
-    fi
-
-    hosting_command "$@"
+    echo "$LUNEX_NAME v$LUNEX_VERSION"
 }
 
 # ----------------------------------------------------------
@@ -104,11 +78,33 @@ lunex_run_module() {
     fi
 
     if ! declare -F "$function" >/dev/null 2>&1; then
-        ui_error "Module function not found: $function"
+        ui_error "Function $function tidak ditemukan."
         return 1
     fi
 
     "$function"
+}
+
+# ----------------------------------------------------------
+# HOSTING CENTER
+# ----------------------------------------------------------
+
+lunex_hosting() {
+    local hosting_file="$LUNEX_ROOT/modules/hosting/hosting.sh"
+
+    if [[ ! -f "$hosting_file" ]]; then
+        ui_error "Hosting Center module tidak ditemukan."
+        return 1
+    fi
+
+    source "$hosting_file"
+
+    if ! declare -F hosting_command >/dev/null 2>&1; then
+        ui_error "Hosting command tidak tersedia."
+        return 1
+    fi
+
+    hosting_command "$@"
 }
 
 # ----------------------------------------------------------
@@ -117,103 +113,64 @@ lunex_run_module() {
 
 lunex_dispatch() {
     local command="${1:-dashboard}"
-
-    if [[ $# -gt 0 ]]; then
-        shift
-    fi
+    shift || true
 
     case "$command" in
 
-        # DASHBOARD
         dashboard|menu)
             lunex_run_module dashboard dashboard_menu
             ;;
 
-        # SYSTEM
-        info|system|i)
+        info|system)
             lunex_run_module system system_info
             ;;
 
-        monitor|m)
+        monitor)
             lunex_run_module system system_monitor
             ;;
 
-        # DEVELOPER
-        dev|developer|d)
+        dev|developer)
             lunex_run_module developer developer_menu
             ;;
 
-        # PACKAGES
-        packages|pkg|p)
+        packages|pkg)
             lunex_run_module packages packages_menu
             ;;
 
-        # NETWORK
-        network|net|n)
+        network|net)
             lunex_run_module network network_menu
             ;;
 
-        # DIAGNOSTICS
-        doctor|repair|fix)
+        doctor|repair)
             lunex_run_module doctor doctor_run
             ;;
 
-        # LOCAL HOSTING
-        h|hosting)
+        hosting)
             lunex_hosting "$@"
             ;;
 
-        # HOSTING SHORTCUTS
-        s|server)
-            lunex_hosting server "$@"
-            ;;
-
-        web|website)
-            lunex_hosting website "$@"
-            ;;
-
-        bot)
-            lunex_hosting bot "$@"
-            ;;
-
-        db|database)
-            lunex_hosting database "$@"
-            ;;
-
-        t|tunnel)
-            lunex_hosting tunnel "$@"
-            ;;
-
-        b|backup)
-            lunex_hosting backup "$@"
-            ;;
-
-        # UPDATE
-        update|up)
+        update)
             local update_file="$LUNEX_ROOT/scripts/update.sh"
 
             if [[ ! -f "$update_file" ]]; then
-                ui_error "Update script not found."
+                ui_error "Update script tidak ditemukan."
                 return 1
             fi
 
             bash "$update_file"
             ;;
 
-        # VERSION
-        version|-v|--version)
+        version|--version)
             lunex_version
             ;;
 
-        # HELP
-        help|-h|--help)
+        help|--help)
             lunex_help
             ;;
 
-        # UNKNOWN COMMAND
         *)
             ui_error "Unknown command: $command"
-            lunex_help
+            echo "Gunakan: lx help"
             return 1
             ;;
     esac
