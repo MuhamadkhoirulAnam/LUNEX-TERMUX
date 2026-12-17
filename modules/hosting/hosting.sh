@@ -2,12 +2,15 @@
 
 # ==========================================================
 # LUNEX TERMINAL - LOCAL HOSTING CENTER
-# Python / PHP / Node.js
+# Python / PHP / Node.js / Web Panel
 # ==========================================================
 
 HOSTING_DIR="$HOME/.local/share/lunex/hosting"
 HOSTING_INSTANCES="$HOSTING_DIR/instances"
 HOSTING_LOGS="$HOSTING_DIR/logs"
+
+HOSTING_PANEL_PORT=8080
+HOSTING_PANEL_HOST="127.0.0.1"
 
 mkdir -p "$HOSTING_INSTANCES" "$HOSTING_LOGS"
 
@@ -56,6 +59,7 @@ hosting_is_running() {
 
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
     [[ -n "$signature" ]] || return 1
+
     kill -0 "$pid" 2>/dev/null || return 1
 
     process="$(hosting_process_command "$pid")"
@@ -89,6 +93,24 @@ hosting_require_id() {
     fi
 }
 
+hosting_open_url() {
+    local url="$1"
+
+    if command -v termux-open-url >/dev/null 2>&1; then
+        termux-open-url "$url" >/dev/null 2>&1 && return 0
+    fi
+
+    if command -v am >/dev/null 2>&1; then
+        am start \
+            -a android.intent.action.VIEW \
+            -d "$url" >/dev/null 2>&1 && return 0
+    fi
+
+    ui_warning "Browser tidak dapat dibuka otomatis."
+    echo "  Buka manual: $url"
+    return 1
+}
+
 # ----------------------------------------------------------
 # START SERVER
 # ----------------------------------------------------------
@@ -99,7 +121,8 @@ hosting_start() {
     local directory="${3:-$PWD}"
     local entry="${4:-index.js}"
 
-    if [[ ! "$port" =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
+    if [[ ! "$port" =~ ^[0-9]+$ ]] ||
+        (( port < 1 || port > 65535 )); then
         hosting_error "Port harus berada di antara 1-65535."
         return 1
     fi
@@ -207,6 +230,15 @@ hosting_start() {
     sleep 1
 
     if ! hosting_is_running "$id"; then
+        if kill -0 "$pid" 2>/dev/null; then
+            local process
+            process="$(hosting_process_command "$pid")"
+
+            if [[ "$process" == *"$signature"* ]]; then
+                kill "$pid" 2>/dev/null
+            fi
+        fi
+
         hosting_cleanup "$id"
         hosting_error "Server gagal berjalan. Periksa log: $log_file"
         return 1
@@ -248,7 +280,6 @@ hosting_stop() {
     local pid
     pid="$(hosting_get_pid "$id")"
 
-    # Pastikan proses masih cocok sebelum dihentikan.
     if ! hosting_is_running "$id"; then
         hosting_cleanup "$id"
         hosting_error "Identitas proses berubah. Server tidak dihentikan."
@@ -262,7 +293,7 @@ hosting_stop() {
 
     local count=0
 
-    while kill -0 "$pid" 2>/dev/null && (( count < 5 )); do
+    while (( count < 5 )); do
         if ! hosting_is_running "$id"; then
             break
         fi
@@ -271,13 +302,17 @@ hosting_stop() {
         ((count += 1))
     done
 
-    # Jangan kirim SIGKILL jika PID sudah dipakai proses lain.
     if hosting_is_running "$id"; then
         kill -9 "$pid" 2>/dev/null
+        sleep 1
+    fi
+
+    if hosting_is_running "$id"; then
+        hosting_error "Server masih berjalan. Tidak dapat memastikan penghentian."
+        return 1
     fi
 
     hosting_cleanup "$id"
-
     ui_success "Server $id berhasil dihentikan."
 }
 
@@ -379,6 +414,259 @@ hosting_restart() {
 }
 
 # ----------------------------------------------------------
+# PANEL PROCESS CHECK
+# ----------------------------------------------------------
+
+hosting_panel_file() {
+    printf '%s' "$LUNEX_ROOT/modules/hosting/panel/server.js"
+}
+
+hosting_panel_pid_file() {
+    printf '%s' "$HOSTING_DIR/panel.pid"
+}
+
+hosting_panel_log_file() {
+    printf '%s' "$HOSTING_LOGS/panel.log"
+}
+
+hosting_panel_is_running() {
+    local pid_file pid process panel_file
+
+    pid_file="$(hosting_panel_pid_file)"
+    panel_file="$(hosting_panel_file)"
+
+    [[ -f "$pid_file" ]] || return 1
+
+    pid="$(cat "$pid_file" 2>/dev/null)"
+
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+
+    process="$(hosting_process_command "$pid")"
+
+    [[ -n "$process" && "$process" == *"$panel_file"* ]]
+}
+
+# ----------------------------------------------------------
+# OPEN PANEL BROWSER
+# ----------------------------------------------------------
+
+hosting_panel_open() {
+    local url="http://$HOSTING_PANEL_HOST:$HOSTING_PANEL_PORT"
+
+    echo
+    echo "  LUNEX Hosting Panel"
+    echo "  $url"
+    echo
+
+    hosting_open_url "$url"
+}
+
+# ----------------------------------------------------------
+# START PANEL
+# ----------------------------------------------------------
+
+hosting_panel_start() {
+    local panel_file pid_file log_file pid
+
+    panel_file="$(hosting_panel_file)"
+    pid_file="$(hosting_panel_pid_file)"
+    log_file="$(hosting_panel_log_file)"
+
+    if ! command -v node >/dev/null 2>&1; then
+        hosting_error "Node.js belum terinstall."
+        return 1
+    fi
+
+    if [[ ! -f "$panel_file" ]]; then
+        hosting_error "Panel server.js tidak ditemukan: $panel_file"
+        return 1
+    fi
+
+    if [[ ! -f "$LUNEX_ROOT/modules/hosting/panel/public/index.html" ]]; then
+        hosting_error "Panel index.html tidak ditemukan."
+        return 1
+    fi
+
+    if hosting_panel_is_running; then
+        ui_success "LUNEX Hosting Panel sudah berjalan."
+        hosting_panel_open
+        return 0
+    fi
+
+    rm -f "$pid_file"
+    : > "$log_file"
+
+    nohup node "$panel_file" >> "$log_file" 2>&1 </dev/null &
+    pid=$!
+
+    echo "$pid" > "$pid_file"
+
+    sleep 2
+
+    if ! hosting_panel_is_running; then
+        rm -f "$pid_file"
+
+        ui_error "LUNEX Hosting Panel gagal dijalankan."
+        echo
+        echo "  Periksa log:"
+        echo "  $log_file"
+        echo
+
+        tail -n 20 "$log_file" 2>/dev/null
+        return 1
+    fi
+
+    ui_success "LUNEX Hosting Panel berhasil dijalankan."
+
+    echo "  PID  : $pid"
+    echo "  Host : $HOSTING_PANEL_HOST"
+    echo "  Port : $HOSTING_PANEL_PORT"
+
+    hosting_panel_open
+}
+
+# ----------------------------------------------------------
+# STOP PANEL
+# ----------------------------------------------------------
+
+hosting_panel_stop() {
+    local pid_file panel_file pid process
+
+    pid_file="$(hosting_panel_pid_file)"
+    panel_file="$(hosting_panel_file)"
+
+    if ! hosting_panel_is_running; then
+        rm -f "$pid_file"
+        hosting_error "LUNEX Hosting Panel tidak sedang berjalan."
+        return 1
+    fi
+
+    pid="$(cat "$pid_file" 2>/dev/null)"
+    process="$(hosting_process_command "$pid")"
+
+    if [[ "$process" != *"$panel_file"* ]]; then
+        hosting_error "Identitas proses panel tidak cocok."
+        return 1
+    fi
+
+    kill "$pid" 2>/dev/null || {
+        hosting_error "Tidak dapat menghentikan panel."
+        return 1
+    }
+
+    local count=0
+
+    while (( count < 5 )); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+
+        process="$(hosting_process_command "$pid")"
+
+        if [[ "$process" != *"$panel_file"* ]]; then
+            break
+        fi
+
+        sleep 1
+        ((count += 1))
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+        process="$(hosting_process_command "$pid")"
+
+        if [[ "$process" == *"$panel_file"* ]]; then
+            kill -9 "$pid" 2>/dev/null
+        fi
+    fi
+
+    rm -f "$pid_file"
+
+    ui_success "Permintaan penghentian Hosting Panel selesai."
+}
+
+# ----------------------------------------------------------
+# PANEL RESTART
+# ----------------------------------------------------------
+
+hosting_panel_restart() {
+    if hosting_panel_is_running; then
+        hosting_panel_stop || return 1
+        sleep 1
+    fi
+
+    hosting_panel_start
+}
+
+# ----------------------------------------------------------
+# PANEL LOGS
+# ----------------------------------------------------------
+
+hosting_panel_logs() {
+    local log_file
+    log_file="$(hosting_panel_log_file)"
+
+    if [[ ! -f "$log_file" ]]; then
+        hosting_error "Log Hosting Panel belum tersedia."
+        return 1
+    fi
+
+    echo "LUNEX HOSTING PANEL LOGS"
+    echo "Tekan CTRL+C untuk keluar."
+    echo
+
+    tail -n 50 -f "$log_file"
+}
+
+# ----------------------------------------------------------
+# PANEL ROUTER
+# ----------------------------------------------------------
+
+hosting_panel() {
+    local action="${1:-start}"
+
+    case "$action" in
+        start)
+            hosting_panel_start
+            ;;
+
+        stop)
+            hosting_panel_stop
+            ;;
+
+        restart)
+            hosting_panel_restart
+            ;;
+
+        logs)
+            hosting_panel_logs
+            ;;
+
+        open)
+            if ! hosting_panel_is_running; then
+                hosting_error "Panel belum berjalan."
+                return 1
+            fi
+
+            hosting_panel_open
+            ;;
+
+        *)
+            hosting_error "Aksi panel tidak dikenal: $action"
+            echo
+            echo "Penggunaan:"
+            echo "  lx hosting panel"
+            echo "  lx hosting panel start"
+            echo "  lx hosting panel stop"
+            echo "  lx hosting panel restart"
+            echo "  lx hosting panel logs"
+            echo "  lx hosting panel open"
+            return 1
+            ;;
+    esac
+}
+
+# ----------------------------------------------------------
 # HOSTING DASHBOARD
 # ----------------------------------------------------------
 
@@ -393,6 +681,7 @@ hosting_menu() {
         echo "  [03] Start Node.js App"
         echo "  [04] Process Manager"
         echo "  [05] View Server Logs"
+        echo "  [06] Open Web Panel"
         echo "  [00] Back"
         echo
 
@@ -448,6 +737,11 @@ hosting_menu() {
                 fi
                 ;;
 
+            06)
+                hosting_panel
+                read -r -p "Enter untuk lanjut..."
+                ;;
+
             00)
                 return
                 ;;
@@ -458,108 +752,6 @@ hosting_menu() {
                 ;;
         esac
     done
-}
-
-# ----------------------------------------------------------
-# HOSTING WEB PANEL
-# ----------------------------------------------------------
-
-hosting_panel() {
-    local panel_dir="$LUNEX_ROOT/modules/hosting/panel"
-    local panel_file="$panel_dir/server.js"
-    local pid_file="$HOSTING_DIR/panel.pid"
-    local log_file="$HOSTING_LOGS/panel.log"
-
-    local action="${1:-start}"
-
-    if ! command -v node >/dev/null 2>&1; then
-        hosting_error "Node.js belum terinstall."
-        return 1
-    fi
-
-    if [[ ! -f "$panel_file" ]]; then
-        hosting_error "Panel server.js tidak ditemukan."
-        return 1
-    fi
-
-    case "$action" in
-        start)
-            if [[ -f "$pid_file" ]]; then
-                local old_pid
-                old_pid="$(cat "$pid_file" 2>/dev/null)"
-
-                if [[ "$old_pid" =~ ^[0-9]+$ ]] &&
-                    kill -0 "$old_pid" 2>/dev/null &&
-                    tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null |
-                    grep -Fq "$panel_file"; then
-                    ui_success "LUNEX Hosting Panel sudah berjalan."
-                    termux-open-url "http://127.0.0.1:8080" 2>/dev/null ||
-                        am start -a android.intent.action.VIEW \
-                            -d "http://127.0.0.1:8080" >/dev/null 2>&1
-                    return 0
-                fi
-            fi
-
-            nohup node "$panel_file" >> "$log_file" 2>&1 </dev/null &
-            local panel_pid=$!
-
-            echo "$panel_pid" > "$pid_file"
-
-            sleep 1
-
-            if ! kill -0 "$panel_pid" 2>/dev/null; then
-                rm -f "$pid_file"
-                hosting_error "Panel gagal dijalankan. Periksa $log_file"
-                return 1
-            fi
-
-            ui_success "LUNEX Hosting Panel berhasil dijalankan."
-            echo "  URL : http://127.0.0.1:8080"
-            echo "  PID : $panel_pid"
-
-            termux-open-url "http://127.0.0.1:8080" 2>/dev/null ||
-                am start -a android.intent.action.VIEW \
-                    -d "http://127.0.0.1:8080" >/dev/null 2>&1
-            ;;
-
-        stop)
-            if [[ ! -f "$pid_file" ]]; then
-                hosting_error "Panel tidak terdaftar."
-                return 1
-            fi
-
-            local panel_pid
-            panel_pid="$(cat "$pid_file" 2>/dev/null)"
-
-            if [[ "$panel_pid" =~ ^[0-9]+$ ]] &&
-                kill -0 "$panel_pid" 2>/dev/null; then
-                local cmdline
-                cmdline="$(tr '\0' ' ' < "/proc/$panel_pid/cmdline" 2>/dev/null)"
-
-                if [[ "$cmdline" == *"$panel_file"* ]]; then
-                    kill "$panel_pid" 2>/dev/null
-                fi
-            fi
-
-            rm -f "$pid_file"
-            ui_success "Permintaan penghentian panel selesai."
-            ;;
-
-        restart)
-            hosting_panel stop || true
-            sleep 1
-            hosting_panel start
-            ;;
-
-        logs)
-            tail -n 50 -f "$log_file"
-            ;;
-
-        *)
-            hosting_error "Aksi panel tidak dikenal."
-            return 1
-            ;;
-    esac
 }
 
 # ----------------------------------------------------------
@@ -595,6 +787,10 @@ hosting_command() {
             hosting_logs "$1"
             ;;
 
+        panel)
+            hosting_panel "${1:-start}"
+            ;;
+
         server)
             hosting_list
             ;;
@@ -623,6 +819,11 @@ hosting_command() {
             echo "  lx hosting restart ID"
             echo "  lx hosting list"
             echo "  lx hosting logs ID"
+            echo "  lx hosting panel"
+            echo "  lx hosting panel stop"
+            echo "  lx hosting panel restart"
+            echo "  lx hosting panel logs"
+            echo "  lx hosting panel open"
             return 1
             ;;
     esac
