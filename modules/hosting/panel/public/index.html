@@ -1,6 +1,6 @@
 
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -22,6 +22,8 @@
             <button class="nav-item active" data-page="dashboard">▦ Dashboard</button>
             <button class="nav-item" data-page="servers">▣ Servers</button>
             <button class="nav-item" data-page="files">▤ File Manager</button>
+            <button class="nav-item" data-page="commands">⌘ Custom Commands</button>
+            <button class="nav-item" data-page="startup">⚙ Startup Configuration</button>
         </nav>
 
         <div class="sidebar-bottom">
@@ -97,51 +99,29 @@
             <div class="file-toolbar">
                 <label for="file-server">Select Server</label>
                 <select id="file-server">
-                    <option value="">Loading servers...</option>
+                    <option value="">Select a server</option>
                 </select>
 
                 <div class="file-actions">
-                    <button class="primary-btn" onclick="fileCreate('file')">
-                        + New File
-                    </button>
-
-                    <button class="primary-btn" onclick="fileCreate('folder')">
-                        + New Folder
-                    </button>
-
-                    <button class="primary-btn" onclick="fileChooseUpload()">
-                        ↑ Upload Files
-                    </button>
-
-                    <button class="refresh-btn" onclick="fileLoad()">
-                        ↻ Refresh
-                    </button>
+                    <button class="primary-btn" onclick="fileCreate('file')">+ New File</button>
+                    <button class="primary-btn" onclick="fileCreate('folder')">+ New Folder</button>
+                    <button class="primary-btn" onclick="fileChooseUpload()">↑ Upload Files</button>
+                    <button class="refresh-btn" onclick="fileLoad()">↻ Refresh</button>
                 </div>
 
-                <!-- File picker Android / HP -->
-                <input
-                    type="file"
-                    id="file-upload-input"
-                    multiple
-                    hidden
-                >
+                <input type="file" id="file-upload-input" multiple hidden>
 
                 <div id="upload-status" class="upload-status" hidden>
                     <div class="upload-status-text">
                         <span id="upload-status-label">Preparing upload...</span>
                         <span id="upload-status-percent">0%</span>
                     </div>
-
-                    <progress
-                        id="upload-progress"
-                        value="0"
-                        max="100"
-                    ></progress>
+                    <progress id="upload-progress" value="0" max="100"></progress>
                 </div>
 
                 <p class="file-upload-info">
-                    Pilih satu atau beberapa file dari penyimpanan HP.
-                    File akan diunggah ke folder yang sedang dibuka.
+                    Select one or multiple files from your device.
+                    Files will be uploaded to the current directory.
                 </p>
             </div>
 
@@ -156,11 +136,8 @@
                     <span>Type</span>
                     <span>Actions</span>
                 </div>
-
                 <div id="file-list">
-                    <div class="file-empty">
-                        Select a server to browse files.
-                    </div>
+                    <div class="file-empty">Select a server to browse files.</div>
                 </div>
             </div>
         </section>
@@ -196,6 +173,108 @@
             </div>
         </section>
 
+        <!-- CUSTOM COMMANDS -->
+        <section id="commands-page" hidden>
+            <div class="section-heading">
+                <div>
+                    <h2>Custom Commands</h2>
+                    <p>Create and execute your own server commands.</p>
+                </div>
+                <button class="primary-btn" onclick="commandCreate()">+ Add Command</button>
+            </div>
+
+            <div class="config-card">
+                <div class="config-info">
+                    <strong>Command Manager</strong>
+                    <p>Commands are executed locally using the Termux user account.</p>
+                </div>
+
+                <div id="custom-command-list" class="custom-command-list">
+                    <div class="file-empty">Loading custom commands...</div>
+                </div>
+            </div>
+
+            <div class="config-card">
+                <div class="section-heading">
+                    <div>
+                        <h2>Command Output</h2>
+                        <p>Execution results and command logs.</p>
+                    </div>
+                    <button class="refresh-btn" onclick="commandClearOutput()">Clear Output</button>
+                </div>
+
+                <pre id="command-output" class="command-output">No command executed yet.</pre>
+            </div>
+        </section>
+
+        <!-- STARTUP CONFIGURATION -->
+        <section id="startup-page" hidden>
+            <div class="section-heading">
+                <div>
+                    <h2>Startup Configuration</h2>
+                    <p>Configure how your application is installed and started.</p>
+                </div>
+            </div>
+
+            <div class="config-card">
+                <label for="startup-server">Select Server</label>
+                <select id="startup-server">
+                    <option value="">Select a server</option>
+                </select>
+
+                <div class="config-field">
+                    <label for="startup-command">Startup Command</label>
+                    <textarea
+                        id="startup-command"
+                        rows="3"
+                        placeholder="node index.js"
+                    ></textarea>
+                    <small>Command used to start your application.</small>
+                </div>
+
+                <div class="config-field">
+                    <label for="install-command">Install Command</label>
+                    <textarea
+                        id="install-command"
+                        rows="3"
+                        placeholder="npm install"
+                    ></textarea>
+                    <small>Command used to install application dependencies.</small>
+                </div>
+
+                <div class="config-field">
+                    <label for="startup-main-file">Main File</label>
+                    <input
+                        id="startup-main-file"
+                        type="text"
+                        placeholder="index.js"
+                    >
+                    <small>Main application file or entry point.</small>
+                </div>
+
+                <div class="config-field">
+                    <label>Environment Variables</label>
+                    <p class="field-description">
+                        Add environment variables available to your application.
+                    </p>
+
+                    <div id="environment-list" class="environment-list"></div>
+
+                    <button class="secondary-btn" type="button" onclick="environmentAdd()">
+                        + Add Variable
+                    </button>
+                </div>
+
+                <div class="config-actions">
+                    <button class="primary-btn" onclick="startupSave()">Save Configuration</button>
+                    <button class="secondary-btn" onclick="startupLoad()">Reload Configuration</button>
+                    <button class="secondary-btn" onclick="startupInstall()">Run Install Command</button>
+                </div>
+
+                <div id="startup-status" class="config-status" hidden></div>
+            </div>
+        </section>
+
         <!-- CREATE SERVER -->
         <section id="create-panel" class="modal" hidden>
             <div class="modal-content">
@@ -204,30 +283,98 @@
                     <button onclick="hideCreate()">✕</button>
                 </div>
 
-                <label>Server Type</label>
+                <label for="server-type">Server Type</label>
                 <select id="server-type">
                     <option value="node">Node.js</option>
                     <option value="python">Python</option>
                     <option value="php">PHP</option>
                 </select>
 
-                <label>Port</label>
+                <label for="server-port">Port</label>
                 <input id="server-port" type="number" value="3000">
 
-                <label>Directory</label>
-                <input
-                    id="server-directory"
-                    placeholder="/data/data/com.termux/files/home/my-app"
-                >
+                <label for="server-directory">Directory</label>
+                <div class="directory-input-group">
+                    <input
+                        id="server-directory"
+                        placeholder="/data/data/com.termux/files/home/my-app"
+                    >
+                    <button class="secondary-btn" type="button" onclick="directoryBrowse()">
+                        Browse
+                    </button>
+                </div>
+
+                <small class="field-description">
+                    The directory will be created automatically if it does not exist.
+                </small>
 
                 <div id="entry-field">
-                    <label>Entry Point</label>
+                    <label for="server-entry">Entry Point</label>
                     <input id="server-entry" value="index.js">
                 </div>
 
                 <button class="primary-btn full" onclick="createServer()">
                     Create Server
                 </button>
+            </div>
+        </section>
+
+        <!-- DIRECTORY BROWSER -->
+        <section id="directory-browser-panel" class="modal" hidden>
+            <div class="modal-content directory-modal">
+                <div class="modal-heading">
+                    <h2>Browse Directory</h2>
+                    <button onclick="directoryClose()">✕</button>
+                </div>
+
+                <div class="directory-current">
+                    <span>Current Path</span>
+                    <code id="directory-current-path">/</code>
+                </div>
+
+                <div class="directory-navigation">
+                    <button class="secondary-btn" onclick="directoryGoHome()">Home</button>
+                    <button class="secondary-btn" onclick="directoryGoUp()">Up One Level</button>
+                    <button class="refresh-btn" onclick="directoryLoad()">Refresh</button>
+                </div>
+
+                <div id="directory-list" class="directory-list">
+                    <div class="file-empty">Loading directories...</div>
+                </div>
+
+                <div class="directory-footer">
+                    <button class="secondary-btn" onclick="directoryClose()">Cancel</button>
+                    <button class="primary-btn" onclick="directorySelect()">Select This Directory</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- CUSTOM COMMAND MODAL -->
+        <section id="command-modal" class="modal" hidden>
+            <div class="modal-content">
+                <div class="modal-heading">
+                    <h2 id="command-modal-title">Add Custom Command</h2>
+                    <button onclick="commandModalClose()">✕</button>
+                </div>
+
+                <input id="command-id" type="hidden">
+
+                <label for="command-name">Command Name</label>
+                <input id="command-name" placeholder="Restart Application">
+
+                <label for="command-description">Description</label>
+                <input id="command-description" placeholder="Restart the application process">
+
+                <label for="command-script">Command</label>
+                <textarea
+                    id="command-script"
+                    rows="5"
+                    placeholder="npm restart"
+                ></textarea>
+
+                <div class="config-actions">
+                    <button class="primary-btn full" onclick="commandSave()">Save Command</button>
+                </div>
             </div>
         </section>
 
@@ -238,7 +385,6 @@
                     <h2 id="console-title">Server Console</h2>
                     <button onclick="hideConsole()">✕</button>
                 </div>
-
                 <pre id="console-output">Loading logs...</pre>
             </div>
         </section>
@@ -251,7 +397,7 @@
                     <button onclick="fileNameClose()">✕</button>
                 </div>
 
-                <label id="file-name-label">Name</label>
+                <label id="file-name-label" for="file-name-input">Name</label>
                 <input
                     id="file-name-input"
                     type="text"
@@ -263,10 +409,6 @@
                 </button>
             </div>
         </section>
-
-        <footer>
-            LUNEX TERMINAL · LOCAL HOSTING ENVIRONMENT
-        </footer>
     </main>
 
     <div id="toast" class="toast"></div>
