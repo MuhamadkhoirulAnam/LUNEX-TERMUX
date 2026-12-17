@@ -16,7 +16,7 @@ mkdir -p "$HOSTING_INSTANCES" "$HOSTING_LOGS"
 # ----------------------------------------------------------
 
 hosting_valid_id() {
-    [[ "$1" =~ ^[a-zA-Z0-9_-]+$ ]]
+    [[ "${1:-}" =~ ^[a-zA-Z0-9_-]+$ ]]
 }
 
 hosting_get_pid() {
@@ -27,37 +27,66 @@ hosting_get_pid() {
     cat "$file"
 }
 
-hosting_is_running() {
+hosting_get_signature() {
     local id="$1"
-    local pid
-    local signature
-    local process
+    cat "$HOSTING_INSTANCES/$id.signature" 2>/dev/null
+}
 
-    pid="$(hosting_get_pid "$id")" || return 1
-    signature="$(cat "$HOSTING_INSTANCES/$id.signature" 2>/dev/null)"
-
-    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    kill -0 "$pid" 2>/dev/null || return 1
+hosting_process_command() {
+    local pid="$1"
+    local process=""
 
     process="$(ps -p "$pid" -o args= 2>/dev/null)"
 
-    [[ -n "$signature" && "$process" == *"$signature"* ]]
+    if [[ -z "$process" && -r "/proc/$pid/cmdline" ]]; then
+        process="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+    fi
+
+    printf '%s' "$process"
+}
+
+hosting_is_running() {
+    local id="$1"
+    local pid signature process
+
+    hosting_valid_id "$id" || return 1
+
+    pid="$(hosting_get_pid "$id")" || return 1
+    signature="$(hosting_get_signature "$id")"
+
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    [[ -n "$signature" ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+
+    process="$(hosting_process_command "$pid")"
+
+    [[ -n "$process" && "$process" == *"$signature"* ]]
 }
 
 hosting_cleanup() {
     local id="$1"
+
+    hosting_valid_id "$id" || return 1
 
     rm -f \
         "$HOSTING_INSTANCES/$id.pid" \
         "$HOSTING_INSTANCES/$id.signature" \
         "$HOSTING_INSTANCES/$id.port" \
         "$HOSTING_INSTANCES/$id.type" \
-        "$HOSTING_INSTANCES/$id.directory"
+        "$HOSTING_INSTANCES/$id.directory" \
+        "$HOSTING_INSTANCES/$id.entry"
 }
 
 hosting_error() {
     ui_error "$1"
     return 1
+}
+
+hosting_require_id() {
+    if ! hosting_valid_id "${1:-}"; then
+        hosting_error "ID server tidak valid."
+        return 1
+    fi
 }
 
 # ----------------------------------------------------------
@@ -80,11 +109,16 @@ hosting_start() {
         return 1
     fi
 
-    directory="$(cd "$directory" 2>/dev/null && pwd -P)" || return 1
+    directory="$(cd "$directory" 2>/dev/null && pwd -P)" || {
+        hosting_error "Tidak dapat mengakses direktori."
+        return 1
+    }
 
     local id="${type}-${port}"
     local log_file="$HOSTING_LOGS/$id.log"
     local pid_file="$HOSTING_INSTANCES/$id.pid"
+    local signature=""
+    local -a server_command
 
     if hosting_is_running "$id"; then
         hosting_error "Server $id sudah berjalan."
@@ -92,8 +126,6 @@ hosting_start() {
     fi
 
     hosting_cleanup "$id"
-
-    local -a server_command
 
     case "$type" in
         python)
@@ -105,6 +137,8 @@ hosting_start() {
                 hosting_error "Python belum terinstall. Jalankan: pkg install python"
                 return 1
             fi
+
+            signature="http.server"
             ;;
 
         php)
@@ -114,6 +148,7 @@ hosting_start() {
             fi
 
             server_command=(php -S "0.0.0.0:$port" -t "$directory")
+            signature="php -S"
             ;;
 
         node)
@@ -128,6 +163,7 @@ hosting_start() {
             fi
 
             server_command=(node "$entry")
+            signature="$entry"
             ;;
 
         *)
@@ -136,23 +172,20 @@ hosting_start() {
             ;;
     esac
 
-    if command -v python >/dev/null 2>&1; then
-        :
-    fi
-
-    local signature="${server_command[0]}"
-
-    if [[ "$type" == "python" ]]; then
-        signature="http.server"
-    elif [[ "$type" == "php" ]]; then
-        signature="php -S"
-    else
-        signature="$entry"
-    fi
+    : > "$log_file"
 
     (
         cd "$directory" || exit 1
-        nohup "${server_command[@]}" >> "$log_file" 2>&1 </dev/null &
+
+        if [[ "$type" == "node" ]]; then
+            nohup env PORT="$port" HOST="0.0.0.0" \
+                "${server_command[@]}" \
+                >> "$log_file" 2>&1 </dev/null &
+        else
+            nohup "${server_command[@]}" \
+                >> "$log_file" 2>&1 </dev/null &
+        fi
+
         echo "$!" > "$pid_file"
     )
 
@@ -161,7 +194,7 @@ hosting_start() {
 
     if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
         hosting_cleanup "$id"
-        hosting_error "Gagal menjalankan server."
+        hosting_error "Gagal mendapatkan PID server."
         return 1
     fi
 
@@ -169,6 +202,7 @@ hosting_start() {
     echo "$port" > "$HOSTING_INSTANCES/$id.port"
     echo "$type" > "$HOSTING_INSTANCES/$id.type"
     echo "$directory" > "$HOSTING_INSTANCES/$id.directory"
+    echo "$entry" > "$HOSTING_INSTANCES/$id.entry"
 
     sleep 1
 
@@ -180,13 +214,19 @@ hosting_start() {
 
     echo
     ui_title "HOSTING SERVER STARTED"
-    echo "  ID       : $id"
-    echo "  Type     : $type"
-    echo "  Port     : $port"
-    echo "  PID      : $pid"
-    echo "  Directory: $directory"
-    echo "  URL      : http://127.0.0.1:$port"
-    echo "  Log      : $log_file"
+    echo "  ID        : $id"
+    echo "  Type      : $type"
+    echo "  Port      : $port"
+    echo "  PID       : $pid"
+    echo "  Directory : $directory"
+
+    if [[ "$type" == "node" ]]; then
+        echo "  Entry     : $entry"
+    fi
+
+    echo "  Local URL : http://127.0.0.1:$port"
+    echo "  Network   : http://IP-ANDROID:$port"
+    echo "  Log       : $log_file"
     echo
 }
 
@@ -197,10 +237,7 @@ hosting_start() {
 hosting_stop() {
     local id="$1"
 
-    if ! hosting_valid_id "$id"; then
-        hosting_error "ID server tidak valid."
-        return 1
-    fi
+    hosting_require_id "$id" || return 1
 
     if ! hosting_is_running "$id"; then
         hosting_cleanup "$id"
@@ -211,20 +248,37 @@ hosting_stop() {
     local pid
     pid="$(hosting_get_pid "$id")"
 
+    # Pastikan proses masih cocok sebelum dihentikan.
+    if ! hosting_is_running "$id"; then
+        hosting_cleanup "$id"
+        hosting_error "Identitas proses berubah. Server tidak dihentikan."
+        return 1
+    fi
+
     kill "$pid" 2>/dev/null || {
         hosting_error "Tidak dapat menghentikan server."
         return 1
     }
 
-    sleep 1
+    local count=0
 
-    if kill -0 "$pid" 2>/dev/null; then
+    while kill -0 "$pid" 2>/dev/null && (( count < 5 )); do
+        if ! hosting_is_running "$id"; then
+            break
+        fi
+
+        sleep 1
+        ((count += 1))
+    done
+
+    # Jangan kirim SIGKILL jika PID sudah dipakai proses lain.
+    if hosting_is_running "$id"; then
         kill -9 "$pid" 2>/dev/null
     fi
 
     hosting_cleanup "$id"
 
-    echo "Server $id berhasil dihentikan."
+    ui_success "Server $id berhasil dihentikan."
 }
 
 # ----------------------------------------------------------
@@ -235,7 +289,7 @@ hosting_list() {
     ui_title "HOSTING PROCESS MANAGER"
 
     local found=0
-    local file id pid port type
+    local file id pid port type directory
 
     for file in "$HOSTING_INSTANCES"/*.pid; do
         [[ -f "$file" ]] || continue
@@ -244,10 +298,14 @@ hosting_list() {
         pid="$(cat "$file" 2>/dev/null)"
         port="$(cat "$HOSTING_INSTANCES/$id.port" 2>/dev/null)"
         type="$(cat "$HOSTING_INSTANCES/$id.type" 2>/dev/null)"
+        directory="$(cat "$HOSTING_INSTANCES/$id.directory" 2>/dev/null)"
 
         if hosting_is_running "$id"; then
             echo "  [RUNNING] $id"
-            echo "            PID: $pid | Port: $port | Type: $type"
+            echo "            PID       : $pid"
+            echo "            Type      : $type"
+            echo "            Port      : $port"
+            echo "            Directory : $directory"
         else
             echo "  [STOPPED] $id"
             hosting_cleanup "$id"
@@ -268,12 +326,10 @@ hosting_list() {
 
 hosting_logs() {
     local id="$1"
-    local file="$HOSTING_LOGS/$id.log"
 
-    if ! hosting_valid_id "$id"; then
-        hosting_error "ID server tidak valid."
-        return 1
-    fi
+    hosting_require_id "$id" || return 1
+
+    local file="$HOSTING_LOGS/$id.log"
 
     if [[ ! -f "$file" ]]; then
         hosting_error "Log server tidak ditemukan."
@@ -294,19 +350,22 @@ hosting_logs() {
 hosting_restart() {
     local id="$1"
 
-    if ! hosting_valid_id "$id"; then
-        hosting_error "ID server tidak valid."
-        return 1
-    fi
+    hosting_require_id "$id" || return 1
 
-    local type port directory
+    local type port directory entry
 
     type="$(cat "$HOSTING_INSTANCES/$id.type" 2>/dev/null)"
     port="$(cat "$HOSTING_INSTANCES/$id.port" 2>/dev/null)"
     directory="$(cat "$HOSTING_INSTANCES/$id.directory" 2>/dev/null)"
+    entry="$(cat "$HOSTING_INSTANCES/$id.entry" 2>/dev/null)"
 
     if [[ -z "$type" || -z "$port" || -z "$directory" ]]; then
         hosting_error "Informasi server tidak lengkap."
+        return 1
+    fi
+
+    if [[ "$type" == "node" && -z "$entry" ]]; then
+        hosting_error "Entry point Node.js tidak tersimpan."
         return 1
     fi
 
@@ -316,7 +375,7 @@ hosting_restart() {
         hosting_cleanup "$id"
     fi
 
-    hosting_start "$type" "$port" "$directory"
+    hosting_start "$type" "$port" "$directory" "$entry"
 }
 
 # ----------------------------------------------------------
@@ -341,33 +400,58 @@ hosting_menu() {
 
         case "$choice" in
             01)
-                hosting_start python
+                read -r -p "Port [8000]: " port
+                read -r -p "Directory [$PWD]: " directory
+
+                hosting_start python "${port:-8000}" "${directory:-$PWD}"
                 read -r -p "Enter untuk lanjut..."
                 ;;
+
             02)
-                hosting_start php 8000
+                read -r -p "Port [8000]: " port
+                read -r -p "Directory [$PWD]: " directory
+
+                hosting_start php "${port:-8000}" "${directory:-$PWD}"
                 read -r -p "Enter untuk lanjut..."
                 ;;
+
             03)
-                hosting_start node 3000
+                read -r -p "Port [3000]: " port
+                read -r -p "Directory [$PWD]: " directory
+                read -r -p "Entry point [index.js]: " entry
+
+                hosting_start node "${port:-3000}" \
+                    "${directory:-$PWD}" "${entry:-index.js}"
+
                 read -r -p "Enter untuk lanjut..."
                 ;;
+
             04)
                 hosting_list
                 echo
                 read -r -p "ID server untuk dihentikan (kosong untuk kembali): " id
-                [[ -n "$id" ]] && hosting_stop "$id"
+
+                if [[ -n "$id" ]]; then
+                    hosting_stop "$id"
+                fi
+
                 read -r -p "Enter untuk lanjut..."
                 ;;
+
             05)
                 hosting_list
                 echo
                 read -r -p "ID server: " id
-                [[ -n "$id" ]] && hosting_logs "$id"
+
+                if [[ -n "$id" ]]; then
+                    hosting_logs "$id"
+                fi
                 ;;
+
             00)
                 return
                 ;;
+
             *)
                 ui_error "Pilihan tidak valid."
                 sleep 1
@@ -385,45 +469,58 @@ hosting_command() {
     shift || true
 
     case "$action" in
-        menu|dashboard)
+        menu)
             hosting_menu
             ;;
+
         start)
             hosting_start "$@"
             ;;
+
         stop)
             hosting_stop "$1"
             ;;
+
         restart)
             hosting_restart "$1"
             ;;
-        list|ps)
+
+        list)
             hosting_list
             ;;
-        logs|log)
+
+        logs)
             hosting_logs "$1"
             ;;
+
         server)
             hosting_list
             ;;
-        website|web)
-            hosting_start python "$@"
-            ;;
-        bot)
-            hosting_start node "$@"
-            ;;
-        database|db)
+
+        database)
             hosting_error "Database Manager belum tersedia."
             ;;
+
         tunnel)
             hosting_error "Tunnel Manager belum tersedia."
             ;;
+
         backup)
             hosting_error "Backup Manager belum tersedia."
             ;;
+
         *)
             hosting_error "Perintah Hosting tidak dikenal: $action"
-            echo "Gunakan: lx h [start|stop|restart|list|logs]"
+            echo
+            echo "Penggunaan:"
+            echo "  lx hosting"
+            echo "  lx hosting start python PORT DIRECTORY"
+            echo "  lx hosting start php PORT DIRECTORY"
+            echo "  lx hosting start node PORT DIRECTORY ENTRY"
+            echo "  lx hosting stop ID"
+            echo "  lx hosting restart ID"
+            echo "  lx hosting list"
+            echo "  lx hosting logs ID"
             return 1
             ;;
     esac
