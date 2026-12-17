@@ -26,16 +26,13 @@ hosting_valid_id() {
 }
 
 hosting_get_pid() {
-    local id="$1"
-    local file="$HOSTING_INSTANCES/$id.pid"
-
+    local file="$HOSTING_INSTANCES/$1.pid"
     [[ -f "$file" ]] || return 1
     cat "$file"
 }
 
 hosting_get_signature() {
-    local id="$1"
-    cat "$HOSTING_INSTANCES/$id.signature" 2>/dev/null
+    cat "$HOSTING_INSTANCES/$1.signature" 2>/dev/null
 }
 
 hosting_process_command() {
@@ -70,6 +67,8 @@ hosting_is_running() {
     [[ -n "$process" && "$process" == *"$signature"* ]]
 }
 
+# Hanya menghapus data runtime.
+# Konfigurasi server TIDAK dihapus saat Stop.
 hosting_cleanup() {
     local id="$1"
 
@@ -78,10 +77,6 @@ hosting_cleanup() {
     rm -f \
         "$HOSTING_INSTANCES/$id.pid" \
         "$HOSTING_INSTANCES/$id.signature" \
-        "$HOSTING_INSTANCES/$id.port" \
-        "$HOSTING_INSTANCES/$id.type" \
-        "$HOSTING_INSTANCES/$id.directory" \
-        "$HOSTING_INSTANCES/$id.entry" \
         "$HOSTING_INSTANCES/$id.stdin"
 }
 
@@ -141,6 +136,33 @@ hosting_open_url() {
 }
 
 # ----------------------------------------------------------
+# SERVER CONFIGURATION
+# ----------------------------------------------------------
+
+hosting_save_config() {
+    local id="$1"
+    local type="$2"
+    local port="$3"
+    local directory="$4"
+    local entry="$5"
+
+    printf '%s\n' "$type" > "$HOSTING_INSTANCES/$id.type"
+    printf '%s\n' "$port" > "$HOSTING_INSTANCES/$id.port"
+    printf '%s\n' "$directory" > "$HOSTING_INSTANCES/$id.directory"
+    printf '%s\n' "$entry" > "$HOSTING_INSTANCES/$id.entry"
+}
+
+hosting_config_exists() {
+    local id="$1"
+
+    hosting_valid_id "$id" || return 1
+
+    [[ -f "$HOSTING_INSTANCES/$id.type" &&
+       -f "$HOSTING_INSTANCES/$id.port" &&
+       -f "$HOSTING_INSTANCES/$id.directory" ]]
+}
+
+# ----------------------------------------------------------
 # START SERVER
 # ----------------------------------------------------------
 
@@ -169,7 +191,6 @@ hosting_start() {
     local id="${type}-${port}"
     local log_file="$HOSTING_LOGS/$id.log"
     local pid_file="$HOSTING_INSTANCES/$id.pid"
-    local input_file="$HOSTING_INSTANCES/$id.stdin"
     local signature=""
     local -a server_command
 
@@ -178,6 +199,7 @@ hosting_start() {
         return 1
     fi
 
+    # Bersihkan data proses lama, bukan konfigurasi.
     hosting_cleanup "$id"
 
     case "$type" in
@@ -225,30 +247,23 @@ hosting_start() {
             ;;
     esac
 
-    # Create log and console input channel.
+    # Simpan konfigurasi sebelum menjalankan proses.
+    hosting_save_config "$id" "$type" "$port" "$directory" "$entry"
+
     : > "$log_file"
 
-    rm -f "$input_file"
-
-    if ! mkfifo "$input_file"; then
-        hosting_error "Gagal membuat saluran Console."
-        return 1
-    fi
-
-    # Start server with FIFO as stdin.
+    # Tidak menggunakan FIFO.
+    # Stdin server diarahkan ke /dev/null.
     (
         cd "$directory" || exit 1
-
-        # Keep FIFO open read/write during process initialization.
-        exec 3<> "$input_file"
 
         if [[ "$type" == "node" ]]; then
             nohup env PORT="$port" HOST="0.0.0.0" \
                 "${server_command[@]}" \
-                >> "$log_file" 2>&1 < "$input_file" &
+                >> "$log_file" 2>&1 </dev/null &
         else
             nohup "${server_command[@]}" \
-                >> "$log_file" 2>&1 < "$input_file" &
+                >> "$log_file" 2>&1 </dev/null &
         fi
 
         echo "$!" > "$pid_file"
@@ -263,11 +278,7 @@ hosting_start() {
         return 1
     fi
 
-    echo "$signature" > "$HOSTING_INSTANCES/$id.signature"
-    echo "$port" > "$HOSTING_INSTANCES/$id.port"
-    echo "$type" > "$HOSTING_INSTANCES/$id.type"
-    echo "$directory" > "$HOSTING_INSTANCES/$id.directory"
-    echo "$entry" > "$HOSTING_INSTANCES/$id.entry"
+    printf '%s\n' "$signature" > "$HOSTING_INSTANCES/$id.signature"
 
     sleep 1
 
@@ -296,9 +307,7 @@ hosting_start() {
     echo "  PID       : $pid"
     echo "  Directory : $directory"
 
-    if [[ "$type" == "node" ]]; then
-        echo "  Entry     : $entry"
-    fi
+    [[ "$type" == "node" ]] && echo "  Entry     : $entry"
 
     echo "  Local URL : http://127.0.0.1:$port"
     echo "  Network   : http://IP-ANDROID:$port"
@@ -324,6 +333,7 @@ hosting_stop() {
     local pid
     pid="$(hosting_get_pid "$id")"
 
+    # Verifikasi ulang sebelum mengirim signal.
     if ! hosting_is_running "$id"; then
         hosting_cleanup "$id"
         hosting_error "Identitas proses berubah. Server tidak dihentikan."
@@ -356,7 +366,10 @@ hosting_stop() {
         return 1
     fi
 
+    # Hanya runtime yang dihapus.
+    # File konfigurasi tetap tersedia untuk Restart.
     hosting_cleanup "$id"
+
     hosting_success "Server $id berhasil dihentikan."
 }
 
@@ -370,28 +383,33 @@ hosting_list() {
     local found=0
     local file id pid port type directory
 
-    for file in "$HOSTING_INSTANCES"/*.pid; do
+    # Membaca file .type agar server STOPPED tetap terdaftar.
+    for file in "$HOSTING_INSTANCES"/*.type; do
         [[ -f "$file" ]] || continue
 
-        id="$(basename "$file" .pid)"
-        pid="$(cat "$file" 2>/dev/null)"
-        port="$(cat "$HOSTING_INSTANCES/$id.port" 2>/dev/null)"
+        id="$(basename "$file" .type)"
+
+        hosting_config_exists "$id" || continue
+
         type="$(cat "$HOSTING_INSTANCES/$id.type" 2>/dev/null)"
+        port="$(cat "$HOSTING_INSTANCES/$id.port" 2>/dev/null)"
         directory="$(cat "$HOSTING_INSTANCES/$id.directory" 2>/dev/null)"
+        pid="$(hosting_get_pid "$id" 2>/dev/null || true)"
 
         if hosting_is_running "$id"; then
             echo "  [RUNNING] $id"
             echo "            PID       : $pid"
-            echo "            Type      : $type"
-            echo "            Port      : $port"
-            echo "            Directory : $directory"
         else
             echo "  [STOPPED] $id"
             hosting_cleanup "$id"
         fi
 
-        found=1
+        echo "            Type      : $type"
+        echo "            Port      : $port"
+        echo "            Directory : $directory"
         echo
+
+        found=1
     done
 
     if (( found == 0 )); then
@@ -400,7 +418,7 @@ hosting_list() {
 }
 
 # ----------------------------------------------------------
-# LIVE LOGS
+# LOGS
 # ----------------------------------------------------------
 
 hosting_logs() {
@@ -432,6 +450,11 @@ hosting_restart() {
     hosting_require_id "$id" || return 1
 
     local type port directory entry
+
+    if ! hosting_config_exists "$id"; then
+        hosting_error "Konfigurasi server tidak ditemukan: $id"
+        return 1
+    fi
 
     type="$(cat "$HOSTING_INSTANCES/$id.type" 2>/dev/null)"
     port="$(cat "$HOSTING_INSTANCES/$id.port" 2>/dev/null)"
@@ -491,10 +514,6 @@ hosting_panel_is_running() {
     [[ -n "$process" && "$process" == *"$panel_file"* ]]
 }
 
-# ----------------------------------------------------------
-# PANEL OPEN
-# ----------------------------------------------------------
-
 hosting_panel_open() {
     local url="http://$HOSTING_PANEL_HOST:$HOSTING_PANEL_PORT"
 
@@ -505,10 +524,6 @@ hosting_panel_open() {
 
     hosting_open_url "$url"
 }
-
-# ----------------------------------------------------------
-# PANEL START
-# ----------------------------------------------------------
 
 hosting_panel_start() {
     local panel_file pid_file log_file pid
@@ -571,10 +586,6 @@ hosting_panel_start() {
     hosting_panel_open
 }
 
-# ----------------------------------------------------------
-# PANEL STOP
-# ----------------------------------------------------------
-
 hosting_panel_stop() {
     local pid_file panel_file pid process
     local count=0
@@ -636,10 +647,6 @@ hosting_panel_stop() {
     hosting_success "LUNEX Hosting Panel berhasil dihentikan."
 }
 
-# ----------------------------------------------------------
-# PANEL RESTART
-# ----------------------------------------------------------
-
 hosting_panel_restart() {
     if hosting_panel_is_running; then
         hosting_panel_stop || return 1
@@ -648,10 +655,6 @@ hosting_panel_restart() {
 
     hosting_panel_start
 }
-
-# ----------------------------------------------------------
-# PANEL LOGS
-# ----------------------------------------------------------
 
 hosting_panel_logs() {
     local log_file
@@ -669,10 +672,6 @@ hosting_panel_logs() {
 
     tail -n 50 -f "$log_file"
 }
-
-# ----------------------------------------------------------
-# PANEL ROUTER
-# ----------------------------------------------------------
 
 hosting_panel() {
     local action="${1:-start}"
