@@ -10,50 +10,97 @@
 # ----------------------------------------------------------
 
 lunex_help() {
-    ui_title "LUNEX COMMAND REFERENCE"
+    clear 2>/dev/null
+
+    if declare -F ui_banner >/dev/null 2>&1; then
+        ui_banner
+    fi
+
+    if declare -F ui_title >/dev/null 2>&1; then
+        ui_title "LUNEX COMMAND REFERENCE"
+    else
+        echo "=========================================="
+        echo "       LUNEX COMMAND REFERENCE"
+        echo "=========================================="
+    fi
 
     cat <<'EOF'
-  LUNEX TERMINAL
+
+  MAIN COMMANDS
 
   lx                         Open dashboard
-  lx dashboard               Dashboard
+  lx dashboard               Open dashboard
+  lx help                    Show command reference
+  lx version                 Show LUNEX version
+
+  SYSTEM
+
   lx info                    Device information
   lx monitor                 System monitor
-  lx dev                     Developer center
-  lx packages                Package center
-  lx network                 Network center
   lx doctor                  System diagnostics
-  lx update                  Update LUNEX
-  lx version                 Version information
-  lx help                    Command reference
+
+  DEVELOPMENT
+
+  lx dev                     Developer Center
+  lx packages                Package Center
+  lx network                 Network Center
 
   HOSTING CENTER
 
   lx hosting                 Open Hosting Center
-  lx hosting start           Start server
-  lx hosting stop ID         Stop server
-  lx hosting restart ID      Restart server
-  lx hosting list            List servers
-  lx hosting logs ID         View server logs
+  lx hosting help            Hosting command reference
 
-  SERVER TYPES
+  SERVER MANAGEMENT
 
   lx hosting start python PORT DIRECTORY
   lx hosting start php PORT DIRECTORY
-  lx hosting start node PORT DIRECTORY
+  lx hosting start node PORT DIRECTORY ENTRY
+
+  lx hosting stop ID         Stop server
+  lx hosting restart ID      Restart server
+  lx hosting list            List all servers
+  lx hosting logs ID         View server logs
+
+  HOSTING PANEL
+
+  lx hosting panel           Start and open web panel
+  lx hosting panel start     Start web panel
+  lx hosting panel stop      Stop web panel
+  lx hosting panel restart   Restart web panel
+  lx hosting panel logs      View panel logs
+  lx hosting panel open      Open panel in browser
 
   EXAMPLES
 
   lx hosting start python 8080 .
   lx hosting start php 8000 .
-  lx hosting start node 3000 .
+  lx hosting start node 3000 ~/STM-BOOMBOX index.js
 
-  NOTE
+  lx hosting list
+  lx hosting logs node-3000
+  lx hosting stop node-3000
 
-  Only the main command has a short alias:
+  lx hosting panel
+
+  UPDATE
+
+  lx update                  Update LUNEX Terminal
+
+  COMMAND RULES
+
+  Main command:
   lunex = lx
 
+  Only the main command has a short alias.
   All subcommands use their full names.
+
+  EXAMPLE:
+
+  lx hosting
+  lx hosting panel
+  lx monitor
+  lx update
+
 EOF
 }
 
@@ -62,7 +109,7 @@ EOF
 # ----------------------------------------------------------
 
 lunex_version() {
-    echo "$LUNEX_NAME v$LUNEX_VERSION"
+    echo "${LUNEX_NAME:-LUNEX TERMINAL} v${LUNEX_VERSION:-Unknown}"
 }
 
 # ----------------------------------------------------------
@@ -97,7 +144,10 @@ lunex_hosting() {
         return 1
     fi
 
-    source "$hosting_file"
+    if ! source "$hosting_file"; then
+        ui_error "Gagal memuat Hosting Center."
+        return 1
+    fi
 
     if ! declare -F hosting_command >/dev/null 2>&1; then
         ui_error "Hosting command tidak tersedia."
@@ -117,11 +167,11 @@ lunex_dispatch() {
 
     case "$command" in
 
-        dashboard|menu)
+        dashboard)
             lunex_run_module dashboard dashboard_menu
             ;;
 
-        info|system)
+        info)
             lunex_run_module system system_info
             ;;
 
@@ -129,19 +179,19 @@ lunex_dispatch() {
             lunex_run_module system system_monitor
             ;;
 
-        dev|developer)
+        dev)
             lunex_run_module developer developer_menu
             ;;
 
-        packages|pkg)
+        packages)
             lunex_run_module packages packages_menu
             ;;
 
-        network|net)
+        network)
             lunex_run_module network network_menu
             ;;
 
-        doctor|repair)
+        doctor)
             lunex_run_module doctor doctor_run
             ;;
 
@@ -160,11 +210,11 @@ lunex_dispatch() {
             bash "$update_file"
             ;;
 
-        version|--version)
+        version)
             lunex_version
             ;;
 
-        help|--help)
+        help)
             lunex_help
             ;;
 
