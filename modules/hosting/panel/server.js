@@ -21,14 +21,16 @@ const VERSION = '2.2.0';
 
 const MAX_BODY = 1024 * 1024;
 const MAX_FILE = 512 * 1024;
+const MAX_UPLOAD = 100 * 1024 * 1024;
+const MAX_UPLOAD_FILES = 100;
 
 for (const dir of [INSTANCES_DIR, LOGS_DIR]) {
     fs.mkdirSync(dir, { recursive: true });
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // UTILITIES
-// ----------------------------------------------------------
+// ==========================================================
 
 function readFile(file) {
     try {
@@ -117,8 +119,6 @@ function isRunning(id) {
     }
 }
 
-// Membaca konfigurasi .type, bukan .pid.
-// Server STOPPED tetap terdaftar.
 function getServers() {
     let files = [];
 
@@ -169,6 +169,7 @@ function readBody(req) {
 
             if (size > MAX_BODY) {
                 rejected = true;
+                req.resume();
                 reject(new Error('Request terlalu besar.'));
                 return;
             }
@@ -229,9 +230,9 @@ function runHosting(action, args = []) {
     };
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // FILE MANAGER
-// ----------------------------------------------------------
+// ==========================================================
 
 function getSafePath(id, relativePath = '') {
     const instance = getInstance(id);
@@ -334,11 +335,396 @@ function listFiles(id, relativePath = '') {
     });
 }
 
+// ==========================================================
+// UPLOAD FILE
+// ==========================================================
+
+function readRawBody(req, limit = MAX_UPLOAD) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        let settled = false;
+
+        req.on('data', chunk => {
+            if (settled) return;
+
+            size += chunk.length;
+
+            if (size > limit) {
+                settled = true;
+                chunks.length = 0;
+                req.resume();
+
+                reject(
+                    new Error('Ukuran upload melebihi batas 100 MB.')
+                );
+
+                return;
+            }
+
+            chunks.push(chunk);
+        });
+
+        req.on('end', () => {
+            if (!settled) {
+                resolve(Buffer.concat(chunks));
+            }
+        });
+
+        req.on('error', error => {
+            if (!settled) {
+                settled = true;
+                reject(error);
+            }
+        });
+    });
+}
+
+function parseMultipart(buffer, contentType) {
+    const match = String(contentType || '').match(
+        /boundary=(?:"([^"]+)"|([^;]+))/i
+    );
+
+    const boundary = match && (match[1] || match[2]).trim();
+
+    if (!boundary) {
+        throw new Error('Boundary multipart tidak ditemukan.');
+    }
+
+    const delimiter = Buffer.from('--' + boundary);
+    const separator = Buffer.from('\r\n\r\n');
+
+    const files = [];
+    let cursor = 0;
+
+    while (cursor < buffer.length) {
+        let start = buffer.indexOf(delimiter, cursor);
+
+        if (start === -1) break;
+
+        start += delimiter.length;
+
+        if (buffer.slice(start, start + 2).toString() === '--') {
+            break;
+        }
+
+        if (buffer.slice(start, start + 2).toString() === '\r\n') {
+            start += 2;
+        }
+
+        const headerEnd = buffer.indexOf(separator, start);
+
+        if (headerEnd === -1) break;
+
+        const headers = buffer
+            .slice(start, headerEnd)
+            .toString('utf8');
+
+        const nextBoundary = buffer.indexOf(
+            Buffer.concat([
+                Buffer.from('\r\n'),
+                delimiter
+            ]),
+            headerEnd + separator.length
+        );
+
+        if (nextBoundary === -1) break;
+
+        const disposition = headers.match(
+            /content-disposition:\s*form-data;([^\r\n]+)/i
+        );
+
+        if (disposition) {
+            const field = disposition[1].match(
+                /(?:^|;)\s*name="([^"]*)"/i
+            );
+
+            const filename = disposition[1].match(
+                /(?:^|;)\s*filename="([^"]*)"/i
+            );
+
+            if (
+                field &&
+                field[1] === 'files' &&
+                filename &&
+                filename[1]
+            ) {
+                let originalName = filename[1].replace(/\\/g, '/');
+                originalName = originalName.split('/').pop();
+
+                const name = validateItemName(originalName);
+                const dataStart = headerEnd + separator.length;
+
+                files.push({
+                    name,
+                    data: buffer.slice(dataStart, nextBoundary)
+                });
+
+                if (files.length > MAX_UPLOAD_FILES) {
+                    throw new Error(
+                        'Maksimal ' + MAX_UPLOAD_FILES +
+                        ' file dalam satu upload.'
+                    );
+                }
+            }
+        }
+
+        cursor = nextBoundary + 2;
+    }
+
+    if (!files.length) {
+        throw new Error('Tidak ada file yang dipilih untuk diupload.');
+    }
+
+    return files;
+}
+
+async function uploadFiles(id, req, relativePath = '') {
+    if (!safeId(id)) {
+        throw new Error('ID server tidak valid.');
+    }
+
+    const directory = getSafePath(id, relativePath);
+
+    if (!fs.statSync(directory).isDirectory()) {
+        throw new Error('Folder tujuan upload bukan direktori.');
+    }
+
+    const contentType = req.headers['content-type'] || '';
+
+    if (!/^multipart\/form-data\b/i.test(contentType)) {
+        throw new Error('Format upload harus multipart/form-data.');
+    }
+
+    const buffer = await readRawBody(req);
+    const files = parseMultipart(buffer, contentType);
+
+    const destinations = [];
+    const names = new Set();
+
+    // Periksa semua nama dan tujuan sebelum menulis file.
+    for (const file of files) {
+        if (names.has(file.name)) {
+            throw new Error(
+                'Nama file duplikat dalam upload: ' + file.name
+            );
+        }
+
+        names.add(file.name);
+
+        const target = getSafePath(
+            id,
+            path.join(relativePath || '', file.name)
+        );
+
+        if (fs.existsSync(target)) {
+            throw new Error(
+                'File "' + file.name +
+                '" sudah ada. Tidak ada file yang ditimpa.'
+            );
+        }
+
+        destinations.push({
+            ...file,
+            target
+        });
+    }
+
+    let uploaded = 0;
+
+    try {
+        for (const file of destinations) {
+            fs.writeFileSync(file.target, file.data, {
+                flag: 'wx',
+                mode: 0o644
+            });
+
+            uploaded++;
+        }
+    } catch (error) {
+        // Rollback file yang sudah sempat dibuat.
+        for (const file of destinations.slice(0, uploaded)) {
+            try {
+                fs.unlinkSync(file.target);
+            } catch {}
+        }
+
+        throw new Error('Upload gagal: ' + error.message);
+    }
+
+    return {
+        success: true,
+        count: uploaded,
+        files: destinations.map(file => file.name),
+        message: uploaded + ' file berhasil diupload.'
+    };
+}
+
+// ==========================================================
+// EXTRACT ZIP
+// ==========================================================
+
+function extractZip(id, relativePath, archiveName) {
+    const name = validateItemName(archiveName);
+
+    if (!/\.zip$/i.test(name)) {
+        throw new Error('File yang dipilih bukan ZIP.');
+    }
+
+    const directory = getSafePath(id, relativePath);
+
+    if (!fs.statSync(directory).isDirectory()) {
+        throw new Error('Folder tujuan ekstrak tidak valid.');
+    }
+
+    const archive = getSafePath(
+        id,
+        path.join(relativePath || '', name)
+    );
+
+    if (!fs.existsSync(archive)) {
+        throw new Error('File ZIP tidak ditemukan.');
+    }
+
+    const archiveStats = fs.lstatSync(archive);
+
+    if (
+        archiveStats.isSymbolicLink() ||
+        !archiveStats.isFile()
+    ) {
+        throw new Error('Arsip ZIP bukan file biasa.');
+    }
+
+    // Python standard library digunakan untuk ekstrak ZIP.
+    // Tidak membutuhkan package npm tambahan.
+    const pythonScript = [
+        'import sys, stat, zipfile',
+        'from pathlib import Path',
+        '',
+        'archive = Path(sys.argv[1]).resolve()',
+        'destination = Path(sys.argv[2]).resolve()',
+        'max_total = 500 * 1024 * 1024',
+        'total = 0',
+        '',
+        'if not zipfile.is_zipfile(archive):',
+        '    raise SystemExit("File ZIP rusak atau format tidak valid.")',
+        '',
+        'with zipfile.ZipFile(archive, "r") as zf:',
+        '    entries = zf.infolist()',
+        '    if len(entries) > 10000:',
+        '        raise SystemExit("Arsip berisi terlalu banyak item.")',
+        '',
+        '    checked = []',
+        '    for item in entries:',
+        '        raw = item.filename.replace("\\\\", "/")',
+        '        is_dir = item.is_dir() or raw.endswith("/")',
+        '        raw = raw.rstrip("/") if is_dir else raw',
+        '        parts = raw.split("/")',
+        '',
+        '        if not raw or raw.startswith("/") or any(p in ("", ".", "..") for p in parts):',
+        '            raise SystemExit("Arsip berisi path yang tidak aman.")',
+        '        if ":" in parts[0]:',
+        '            raise SystemExit("Arsip berisi path absolut yang tidak diizinkan.")',
+        '',
+        '        mode = (item.external_attr >> 16) & 0xFFFF',
+        '        if stat.S_ISLNK(mode):',
+        '            raise SystemExit("Arsip berisi symbolic link yang tidak diizinkan.")',
+        '',
+        '        total += item.file_size',
+        '        if total > max_total:',
+        '            raise SystemExit("Ukuran hasil ekstrak melebihi 500 MB.")',
+        '',
+        '        target = destination.joinpath(*parts)',
+        '        resolved = target.resolve()',
+        '        if resolved != destination and destination not in resolved.parents:',
+        '            raise SystemExit("Path ekstrak keluar dari folder server.")',
+        '',
+        '        checked.append((item, target, is_dir))',
+        '',
+        '    for item, target, is_dir in checked:',
+        '        if is_dir:',
+        '            target.mkdir(parents=True, exist_ok=True)',
+        '            continue',
+        '',
+        '        target.parent.mkdir(parents=True, exist_ok=True)',
+        '        parent = target.parent.resolve()',
+        '        if parent != destination and destination not in parent.parents:',
+        '            raise SystemExit("Direktori ekstrak tidak aman.")',
+        '',
+        '        with zf.open(item, "r") as source, open(target, "xb") as output:',
+        '            while True:',
+        '                chunk = source.read(1024 * 1024)',
+        '                if not chunk:',
+        '                    break',
+        '                output.write(chunk)',
+        '',
+        'print("EXTRACT_OK")'
+    ].join('\n');
+
+    let result = spawnSync(
+        'python',
+        ['-c', pythonScript, archive, directory],
+        {
+            encoding: 'utf8',
+            timeout: 120000,
+            maxBuffer: 1024 * 1024
+        }
+    );
+
+    // Fallback untuk sistem yang memakai nama python3.
+    if (result.error && result.error.code === 'ENOENT') {
+        result = spawnSync(
+            'python3',
+            ['-c', pythonScript, archive, directory],
+            {
+                encoding: 'utf8',
+                timeout: 120000,
+                maxBuffer: 1024 * 1024
+            }
+        );
+    }
+
+    if (result.error) {
+        throw new Error(
+            'Python tidak tersedia untuk ekstrak ZIP. Install dengan: pkg install python'
+        );
+    }
+
+    if (result.status !== 0) {
+        throw new Error(
+            (
+                result.stderr ||
+                result.stdout ||
+                'Ekstrak ZIP gagal.'
+            ).trim().slice(0, 1000)
+        );
+    }
+
+    return {
+        success: true,
+        message: 'ZIP "' + name + '" berhasil diekstrak.',
+        output: (result.stdout || '').trim()
+    };
+}
+
+// ==========================================================
+// FILE ACTIONS
+// ==========================================================
+
 function handleFileAction(id, body) {
     const relativePath = String(body.path || '');
     const action = body.action;
 
     const base = getSafePath(id, '');
+
+    // EXTRACT ZIP
+    if (action === 'extract') {
+        return extractZip(
+            id,
+            relativePath,
+            body.name
+        );
+    }
 
     // CREATE FILE
     if (action === 'create') {
@@ -410,7 +796,9 @@ function handleFileAction(id, body) {
             typeof body.content !== 'string' ||
             Buffer.byteLength(body.content, 'utf8') > MAX_FILE
         ) {
-            throw new Error('Konten file tidak valid atau terlalu besar.');
+            throw new Error(
+                'Konten file tidak valid atau terlalu besar.'
+            );
         }
 
         fs.writeFileSync(target, body.content, 'utf8');
@@ -427,11 +815,15 @@ function handleFileAction(id, body) {
         const oldPath = getSafePath(id, relativePath);
 
         if (oldPath === base) {
-            throw new Error('Tidak dapat mengubah nama direktori utama.');
+            throw new Error(
+                'Tidak dapat mengubah nama direktori utama.'
+            );
         }
 
         if (!fs.existsSync(oldPath)) {
-            throw new Error('Item yang akan diubah namanya tidak ditemukan.');
+            throw new Error(
+                'Item yang akan diubah namanya tidak ditemukan.'
+            );
         }
 
         const oldStats = fs.lstatSync(oldPath);
@@ -482,17 +874,23 @@ function handleFileAction(id, body) {
         const target = getSafePath(id, relativePath);
 
         if (target === base) {
-            throw new Error('Tidak dapat menghapus direktori utama.');
+            throw new Error(
+                'Tidak dapat menghapus direktori utama.'
+            );
         }
 
         if (!fs.existsSync(target)) {
-            throw new Error('File atau folder tidak ditemukan.');
+            throw new Error(
+                'File atau folder tidak ditemukan.'
+            );
         }
 
         const stats = fs.lstatSync(target);
 
         if (stats.isSymbolicLink()) {
-            throw new Error('Penghapusan symlink tidak diizinkan.');
+            throw new Error(
+                'Penghapusan symlink tidak diizinkan.'
+            );
         }
 
         fs.rmSync(target, {
@@ -509,9 +907,9 @@ function handleFileAction(id, body) {
     throw new Error('Aksi File Manager tidak dikenal.');
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // RESOURCE MONITOR
-// ----------------------------------------------------------
+// ==========================================================
 
 function getMemory() {
     const total = os.totalmem();
@@ -632,9 +1030,9 @@ function getResources() {
     };
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // CONSOLE
-// ----------------------------------------------------------
+// ==========================================================
 
 function getLogs(id) {
     if (!safeId(id)) {
@@ -697,9 +1095,9 @@ function sendConsoleInput(id, input) {
     return true;
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // STARTUP CONFIGURATION
-// ----------------------------------------------------------
+// ==========================================================
 
 function getStartup(id) {
     const instance = getInstance(id);
@@ -726,15 +1124,21 @@ function updateStartup(id, body) {
     }
 
     if (isRunning(id)) {
-        throw new Error('Hentikan server sebelum mengubah konfigurasi.');
+        throw new Error(
+            'Hentikan server sebelum mengubah konfigurasi.'
+        );
     }
 
     const type = body.type || instance.type;
     const port = String(body.port || instance.port);
+
     const directory = path.resolve(
         String(body.directory || instance.directory)
     );
-    const entry = String(body.entry || instance.entry || 'index.js');
+
+    const entry = String(
+        body.entry || instance.entry || 'index.js'
+    );
 
     if (!['python', 'php', 'node'].includes(type)) {
         throw new Error('Tipe server tidak valid.');
@@ -785,7 +1189,12 @@ function updateStartup(id, body) {
             writeFile(instanceFile(newId, key), value);
         }
 
-        for (const extension of ['type', 'port', 'directory', 'entry']) {
+        for (const extension of [
+            'type',
+            'port',
+            'directory',
+            'entry'
+        ]) {
             try {
                 fs.unlinkSync(instanceFile(id, extension));
             } catch {}
@@ -804,12 +1213,10 @@ function updateStartup(id, body) {
     };
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // REMOVE SERVER FROM PANEL
-// ----------------------------------------------------------
+// ==========================================================
 
-// Hanya menghapus konfigurasi pendaftaran panel.
-// Tidak menghentikan proses dan tidak menghapus folder server.
 function removeServerFromPanel(id) {
     if (!safeId(id)) {
         throw new Error('ID server tidak valid.');
@@ -858,13 +1265,14 @@ function removeServerFromPanel(id) {
     return {
         success: true,
         id,
-        message: `Server ${id} berhasil dihapus dari panel. File server di Termux tetap aman.`
+        message:
+            `Server ${id} berhasil dihapus dari panel. File server di Termux tetap aman.`
     };
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // API HANDLER
-// ----------------------------------------------------------
+// ==========================================================
 
 async function handleAPI(req, res, url) {
     const pathname = url.pathname;
@@ -895,7 +1303,9 @@ async function handleAPI(req, res, url) {
     }
 
     // LOGS
-    let match = pathname.match(/^\/api\/logs\/([a-zA-Z0-9_-]+)$/);
+    let match = pathname.match(
+        /^\/api\/logs\/([a-zA-Z0-9_-]+)$/
+    );
 
     if (req.method === 'GET' && match) {
         const id = match[1];
@@ -908,7 +1318,9 @@ async function handleAPI(req, res, url) {
     }
 
     // FILE LIST
-    match = pathname.match(/^\/api\/files\/([a-zA-Z0-9_-]+)$/);
+    match = pathname.match(
+        /^\/api\/files\/([a-zA-Z0-9_-]+)$/
+    );
 
     if (req.method === 'GET' && match) {
         const id = match[1];
@@ -923,7 +1335,9 @@ async function handleAPI(req, res, url) {
     }
 
     // READ FILE
-    match = pathname.match(/^\/api\/file\/([a-zA-Z0-9_-]+)$/);
+    match = pathname.match(
+        /^\/api\/file\/([a-zA-Z0-9_-]+)$/
+    );
 
     if (req.method === 'GET' && match) {
         const id = match[1];
@@ -952,7 +1366,9 @@ async function handleAPI(req, res, url) {
     }
 
     // GET STARTUP
-    match = pathname.match(/^\/api\/startup\/([a-zA-Z0-9_-]+)$/);
+    match = pathname.match(
+        /^\/api\/startup\/([a-zA-Z0-9_-]+)$/
+    );
 
     if (req.method === 'GET' && match) {
         return sendJSON(res, 200, {
@@ -979,6 +1395,22 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // UPLOAD FILES
+    // Harus diletakkan sebelum parser JSON.
+    match = pathname.match(
+        /^\/api\/upload\/([a-zA-Z0-9_-]+)$/
+    );
+
+    if (match) {
+        const result = await uploadFiles(
+            match[1],
+            req,
+            url.searchParams.get('path') || ''
+        );
+
+        return sendJSON(res, 200, result);
+    }
+
     let body;
 
     try {
@@ -1001,7 +1433,9 @@ async function handleAPI(req, res, url) {
             const instance = getInstance(body.id);
 
             if (!instance) {
-                throw new Error('Konfigurasi server tidak ditemukan.');
+                throw new Error(
+                    'Konfigurasi server tidak ditemukan.'
+                );
             }
 
             if (isRunning(body.id)) {
@@ -1025,7 +1459,10 @@ async function handleAPI(req, res, url) {
         // CREATE AND START SERVER BARU
         const type = body.type;
         const port = String(body.port || '');
-        const directory = path.resolve(String(body.directory || ''));
+
+        const directory = path.resolve(
+            String(body.directory || '')
+        );
 
         if (!['python', 'php', 'node'].includes(type)) {
             throw new Error('Jenis server tidak valid.');
@@ -1088,7 +1525,9 @@ async function handleAPI(req, res, url) {
     }
 
     // STOP / RESTART
-    match = pathname.match(/^\/api\/(stop|restart)$/);
+    match = pathname.match(
+        /^\/api\/(stop|restart)$/
+    );
 
     if (match) {
         if (!safeId(body.id)) {
@@ -1122,7 +1561,9 @@ async function handleAPI(req, res, url) {
     }
 
     // CONSOLE INPUT
-    match = pathname.match(/^\/api\/console\/([a-zA-Z0-9_-]+)$/);
+    match = pathname.match(
+        /^\/api\/console\/([a-zA-Z0-9_-]+)$/
+    );
 
     if (match) {
         sendConsoleInput(match[1], body.input);
@@ -1134,7 +1575,9 @@ async function handleAPI(req, res, url) {
     }
 
     // UPDATE STARTUP
-    match = pathname.match(/^\/api\/startup\/([a-zA-Z0-9_-]+)$/);
+    match = pathname.match(
+        /^\/api\/startup\/([a-zA-Z0-9_-]+)$/
+    );
 
     if (match) {
         return sendJSON(
@@ -1145,7 +1588,9 @@ async function handleAPI(req, res, url) {
     }
 
     // FILE MANAGER ACTIONS
-    match = pathname.match(/^\/api\/files\/([a-zA-Z0-9_-]+)$/);
+    match = pathname.match(
+        /^\/api\/files\/([a-zA-Z0-9_-]+)$/
+    );
 
     if (match) {
         const result = handleFileAction(match[1], body);
@@ -1159,9 +1604,9 @@ async function handleAPI(req, res, url) {
     });
 }
 
-// ----------------------------------------------------------
+// ==========================================================
 // STATIC FILES
-// ----------------------------------------------------------
+// ==========================================================
 
 const MIME = {
     '.html': 'text/html; charset=utf-8',
@@ -1175,9 +1620,9 @@ const MIME = {
     '.ico': 'image/x-icon'
 };
 
-// ----------------------------------------------------------
+// ==========================================================
 // HTTP SERVER
-// ----------------------------------------------------------
+// ==========================================================
 
 const server = http.createServer(async (req, res) => {
     let url;
@@ -1232,7 +1677,9 @@ const server = http.createServer(async (req, res) => {
         }
 
         res.writeHead(200, {
-            'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+            'Content-Type':
+                MIME[path.extname(file)] ||
+                'application/octet-stream',
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'no-cache'
         });
