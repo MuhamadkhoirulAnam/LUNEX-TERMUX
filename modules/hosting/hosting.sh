@@ -1,3 +1,4 @@
+
 #!/data/data/com.termux/files/usr/bin/bash
 
 # ==========================================================
@@ -66,8 +67,6 @@ hosting_is_running() {
     [[ -n "$process" && "$process" == *"$signature"* ]]
 }
 
-# Hanya menghapus data runtime.
-# Konfigurasi server tetap disimpan.
 hosting_cleanup() {
     local id="$1"
 
@@ -135,6 +134,88 @@ hosting_open_url() {
 }
 
 # ----------------------------------------------------------
+# ENVIRONMENT CONFIGURATION
+# ----------------------------------------------------------
+
+hosting_load_environment() {
+    local id="$1"
+    local file="$HOSTING_INSTANCES/$id.environment.json"
+    local line key encoded value
+
+    hosting_valid_id "$id" || return 1
+
+    [[ -f "$file" ]] || return 0
+
+    if ! command -v node >/dev/null 2>&1; then
+        hosting_error "Node.js diperlukan untuk membaca Environment Variables."
+        return 1
+    fi
+
+    while IFS=$'\t' read -r key encoded; do
+        [[ -n "$key" && -n "$encoded" ]] || continue
+
+        if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            hosting_error "Nama Environment Variable tidak valid: $key"
+            return 1
+        fi
+
+        value="$(printf '%s' "$encoded" | base64 -d 2>/dev/null)" || {
+            hosting_error "Gagal membaca Environment Variable: $key"
+            return 1
+        }
+
+        export "$key=$value"
+    done < <(
+        node -e '
+            const fs = require("fs");
+            const file = process.argv[1];
+
+            try {
+                const data = JSON.parse(fs.readFileSync(file, "utf8"));
+
+                if (!data || typeof data !== "object" || Array.isArray(data)) {
+                    process.exit(1);
+                }
+
+                for (const [key, value] of Object.entries(data)) {
+                    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+                        process.exit(1);
+                    }
+
+                    process.stdout.write(
+                        key + "\t" +
+                        Buffer.from(String(value)).toString("base64") +
+                        "\n"
+                    );
+                }
+            } catch {
+                process.exit(1);
+            }
+        ' "$file"
+    )
+
+    return 0
+}
+
+hosting_get_startup_command() {
+    local id="$1"
+    local file="$HOSTING_INSTANCES/$id.startup-command"
+
+    [[ -f "$file" ]] || return 0
+
+    cat "$file"
+}
+
+hosting_get_install_command() {
+    local id="$1"
+    local file="$HOSTING_INSTANCES/$id.install-command"
+
+    [[ -f "$file" ]] || return 0
+
+    cat "$file"
+}
+
+# ----------------------------------------------------------
 # SERVER CONFIGURATION
 # ----------------------------------------------------------
 
@@ -179,6 +260,63 @@ hosting_read_config() {
 }
 
 # ----------------------------------------------------------
+# INSTALL COMMAND
+# ----------------------------------------------------------
+
+hosting_install() {
+    local id="${1:-}"
+    local directory command log_file
+
+    hosting_require_id "$id" || return 1
+
+    if ! hosting_read_config "$id"; then
+        hosting_error "Konfigurasi server tidak ditemukan: $id"
+        return 1
+    fi
+
+    if hosting_is_running "$id"; then
+        hosting_error "Hentikan server sebelum menjalankan Install Command."
+        return 1
+    fi
+
+    directory="$HOSTING_CONFIG_DIRECTORY"
+    command="$(hosting_get_install_command "$id")"
+
+    if [[ -z "$command" ]]; then
+        hosting_error "Install Command belum dikonfigurasi."
+        return 1
+    fi
+
+    if [[ ! -d "$directory" ]]; then
+        hosting_error "Direktori server tidak ditemukan."
+        return 1
+    fi
+
+    log_file="$HOSTING_LOGS/$id.install.log"
+
+    hosting_load_environment "$id" || return 1
+
+    (
+        cd "$directory" || exit 1
+
+        export PORT="$HOSTING_CONFIG_PORT"
+        export HOST="0.0.0.0"
+
+        bash -lc "$command"
+    ) > "$log_file" 2>&1
+
+    local status=$?
+
+    if (( status != 0 )); then
+        hosting_error "Install Command gagal. Periksa: $log_file"
+        return "$status"
+    fi
+
+    hosting_success "Install Command berhasil dijalankan."
+    echo "Log: $log_file"
+}
+
+# ----------------------------------------------------------
 # START SERVER
 # ----------------------------------------------------------
 
@@ -216,7 +354,10 @@ hosting_start() {
     local log_file="$HOSTING_LOGS/$id.log"
     local pid_file="$HOSTING_INSTANCES/$id.pid"
     local signature=""
+    local startup_command=""
     local -a server_command
+
+    startup_command="$(hosting_get_startup_command "$id")"
 
     case "$type" in
         python)
@@ -265,27 +406,41 @@ hosting_start() {
 
     hosting_cleanup "$id"
 
-    # Simpan konfigurasi agar server dapat dijalankan kembali.
     hosting_save_config "$id" "$type" "$port" "$directory" "$entry" || {
         hosting_error "Gagal menyimpan konfigurasi server."
         return 1
     }
+
+    # Load environment variables for this server.
+    hosting_load_environment "$id" || return 1
 
     : > "$log_file"
 
     (
         cd "$directory" || exit 1
 
-        if [[ "$type" == "node" ]]; then
+        export PORT="$port"
+        export HOST="0.0.0.0"
+
+        if [[ -n "$startup_command" ]]; then
+            signature="$startup_command"
+
+            nohup bash -lc "$startup_command" \
+                >> "$log_file" 2>&1 </dev/null &
+
+        elif [[ "$type" == "node" ]]; then
             nohup env PORT="$port" HOST="0.0.0.0" \
                 "${server_command[@]}" \
                 >> "$log_file" 2>&1 </dev/null &
+
         else
             nohup "${server_command[@]}" \
                 >> "$log_file" 2>&1 </dev/null &
         fi
 
         echo "$!" > "$pid_file"
+
+        printf '%s\n' "$signature" > "$HOSTING_INSTANCES/$id.signature"
     )
 
     local pid
@@ -296,8 +451,6 @@ hosting_start() {
         hosting_error "Gagal mendapatkan PID server."
         return 1
     fi
-
-    printf '%s\n' "$signature" > "$HOSTING_INSTANCES/$id.signature"
 
     sleep 1
 
@@ -327,6 +480,10 @@ hosting_start() {
     echo "  Directory : $directory"
 
     [[ "$type" == "node" ]] && echo "  Entry     : $entry"
+
+    if [[ -n "$startup_command" ]]; then
+        echo "  Startup   : Custom Command"
+    fi
 
     echo "  Local URL : http://127.0.0.1:$port"
     echo "  Network   : http://IP-ANDROID:$port"
@@ -847,6 +1004,9 @@ hosting_command() {
         logs)
             hosting_logs "${1:-}"
             ;;
+        install)
+            hosting_install "${1:-}"
+            ;;
         panel)
             hosting_panel "${1:-start}"
             ;;
@@ -876,6 +1036,7 @@ hosting_command() {
             echo "  lx hosting restart ID"
             echo "  lx hosting list"
             echo "  lx hosting logs ID"
+            echo "  lx hosting install ID"
             echo
             echo "  lx hosting panel"
             echo "  lx hosting panel start"
@@ -888,7 +1049,7 @@ hosting_command() {
             hosting_error "Perintah Hosting tidak dikenal: $action"
 
             echo
-            echo "Gunakan: lx hosting [start|stop|restart|list|logs|panel|help]"
+            echo "Gunakan: lx hosting [start|stop|restart|list|logs|install|panel|help]"
 
             return 1
             ;;
