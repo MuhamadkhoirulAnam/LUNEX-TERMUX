@@ -16,10 +16,10 @@ let fileNameAction = 'file';
 let uploadBusy = false;
 
 let directoryPath = '';
+let directoryParent = '';
+
 let commandList = [];
 let editingCommandId = null;
-let commandServerId = '';
-let startupLoading = false;
 
 // ==========================================================
 // NOTIFICATION & API
@@ -101,13 +101,9 @@ function setButtonLoading(button, state, label = 'Processing...') {
         button.textContent =
             button.dataset.originalText || button.textContent;
 
-        delete button.dataset.originalText;
         button.disabled = false;
+        delete button.dataset.originalText;
     }
-}
-
-function serverExists(id) {
-    return servers.some(server => String(server.id) === String(id));
 }
 
 // ==========================================================
@@ -143,13 +139,11 @@ function serverCard(server) {
                             data-action="stop"
                             data-id="${id}">Stop</button>
 
-                        <button
-                            data-action="restart"
+                        <button data-action="restart"
                             data-id="${id}">Restart</button>
                     `
                     : `
-                        <button
-                            data-action="start"
+                        <button data-action="start"
                             data-id="${id}">Start</button>
 
                         <button class="danger"
@@ -158,13 +152,13 @@ function serverCard(server) {
                     `
                 }
 
-                <button
-                    data-action="logs"
-                    data-id="${id}">Console Logs</button>
+                <button data-action="logs" data-id="${id}">
+                    Console Logs
+                </button>
 
-                <button
-                    data-action="files"
-                    data-id="${id}">Files</button>
+                <button data-action="files" data-id="${id}">
+                    Files
+                </button>
             </div>
         </article>
     `;
@@ -207,7 +201,7 @@ async function loadData(showError = true) {
         if ($('running')) {
             $('running').textContent =
                 data.running ??
-                servers.filter(server => server.status === 'running').length;
+                servers.filter(s => s.status === 'running').length;
         }
 
         renderServers();
@@ -232,33 +226,22 @@ async function serverAction(action, id) {
         return;
     }
 
-    const labels = {
-        start: 'start',
-        stop: 'stop',
-        restart: 'restart'
-    };
-
     if (action === 'delete') {
-        const server = servers.find(
-            item => String(item.id) === String(id)
-        );
+        const server = servers.find(item => item.id === id);
 
-        if (server && server.status === 'running') {
+        if (server?.status === 'running') {
             notify('Stop the server before removing it.');
             return;
         }
 
-        const confirmation =
+        if (!confirm(
             `Remove server ${id} from LUNEX Hosting Panel?\n\n` +
             'Only the panel registration will be removed.\n' +
-            'Project files and source code will not be deleted.';
+            'Project files and source code will not be deleted.'
+        )) return;
 
-        if (!confirm(confirmation)) return;
-
-    } else {
-        if (!confirm(`Are you sure you want to ${labels[action]} ${id}?`)) {
-            return;
-        }
+    } else if (!confirm(`Are you sure you want to ${action} ${id}?`)) {
+        return;
     }
 
     try {
@@ -288,30 +271,26 @@ async function serverAction(action, id) {
 // ==========================================================
 
 function showCreate() {
-    if (!$('create-panel')) return;
-
     $('create-panel').hidden = false;
     updateEntryField();
 }
 
 function hideCreate() {
-    if ($('create-panel')) {
-        $('create-panel').hidden = true;
-    }
+    $('create-panel').hidden = true;
 }
 
 function updateEntryField() {
-    if (!$('entry-field') || !$('server-type')) return;
+    if (!$('entry-field')) return;
 
     $('entry-field').hidden =
         $('server-type').value !== 'node';
 }
 
 async function createServer() {
-    const type = $('server-type')?.value;
-    const port = $('server-port')?.value.trim();
-    const directory = $('server-directory')?.value.trim();
-    const entry = $('server-entry')?.value.trim();
+    const type = $('server-type').value;
+    const port = $('server-port').value.trim();
+    const directory = $('server-directory').value.trim();
+    const entry = $('server-entry').value.trim();
 
     if (!port || !directory) {
         notify('Port and directory are required.');
@@ -352,7 +331,6 @@ async function createServer() {
         });
 
         hideCreate();
-
         notify(data.message || 'Server created successfully.');
 
         await loadData(false);
@@ -366,8 +344,7 @@ async function createServer() {
 
 // ==========================================================
 // DIRECTORY BROWSER
-// Backend response:
-// { success, current, parent, directories: [{name, path}] }
+// Backend response: { current, parent, directories }
 // ==========================================================
 
 function directoryBrowse() {
@@ -388,7 +365,6 @@ function directoryClose() {
 
 async function directoryLoad(path = directoryPath) {
     const container = $('directory-list');
-
     if (!container) return;
 
     container.innerHTML = `
@@ -403,6 +379,7 @@ async function directoryLoad(path = directoryPath) {
         );
 
         directoryPath = data.current ?? path;
+        directoryParent = data.parent ?? '';
 
         if ($('directory-current-path')) {
             $('directory-current-path').textContent =
@@ -423,7 +400,7 @@ async function directoryLoad(path = directoryPath) {
         }
 
         container.innerHTML = directories.map(item => `
-            <button type="button" class="directory-item"
+            <button class="directory-item"
                 data-directory-path="${escapeHTML(item.path)}">
                 <span>📁</span>
                 <span>${escapeHTML(item.name)}</span>
@@ -444,47 +421,29 @@ function directoryGoHome() {
     directoryLoad('');
 }
 
-async function directoryGoUp() {
-    try {
-        const query = new URLSearchParams({
-            path: directoryPath
-        });
-
-        const data = await api(
-            `/api/directories?${query.toString()}`
-        );
-
-        directoryLoad(data.parent ?? '');
-
-    } catch (error) {
-        notify(error.message);
+function directoryGoUp() {
+    if (!directoryParent) {
+        notify('You are already at the top directory.');
+        return;
     }
+
+    directoryLoad(directoryParent);
 }
 
 function directorySelect() {
     if (!$('server-directory')) return;
 
-    if (!directoryPath) {
-        notify('Select a directory first.');
-        return;
-    }
-
     $('server-directory').value = directoryPath;
-
     directoryClose();
 }
 
 function bindDirectoryEvents() {
-    const container = $('directory-list');
-
-    if (!container) return;
-
-    container.addEventListener('click', event => {
+    $('directory-list')?.addEventListener('click', event => {
         const button = event.target.closest('[data-directory-path]');
 
-        if (!button) return;
-
-        directoryLoad(button.dataset.directoryPath);
+        if (button) {
+            directoryLoad(button.dataset.directoryPath);
+        }
     });
 }
 
@@ -495,17 +454,9 @@ function bindDirectoryEvents() {
 async function viewLogs(id) {
     activeConsoleId = id;
 
-    if ($('console-title')) {
-        $('console-title').textContent = `Console Logs - ${id}`;
-    }
-
-    if ($('console-output')) {
-        $('console-output').textContent = 'Loading server logs...';
-    }
-
-    if ($('console-panel')) {
-        $('console-panel').hidden = false;
-    }
+    $('console-title').textContent = `Console Logs - ${id}`;
+    $('console-output').textContent = 'Loading server logs...';
+    $('console-panel').hidden = false;
 
     await refreshConsole();
 }
@@ -522,29 +473,21 @@ async function refreshConsole() {
 
         if (activeConsoleId !== requestedId) return;
 
-        if ($('console-output')) {
-            $('console-output').textContent =
-                data.logs || 'No logs available.';
+        $('console-output').textContent =
+            data.logs || 'No logs available.';
 
-            $('console-output').scrollTop =
-                $('console-output').scrollHeight;
-        }
+        $('console-output').scrollTop =
+            $('console-output').scrollHeight;
 
     } catch (error) {
-        if (
-            activeConsoleId === requestedId &&
-            $('console-output')
-        ) {
+        if (activeConsoleId === requestedId) {
             $('console-output').textContent = error.message;
         }
     }
 }
 
 function hideConsole() {
-    if ($('console-panel')) {
-        $('console-panel').hidden = true;
-    }
-
+    $('console-panel').hidden = true;
     activeConsoleId = null;
 }
 
@@ -593,12 +536,10 @@ function switchPage(page) {
     }
 
     if (page === 'commands') {
-        renderCommandServerOptions();
         commandLoad();
     }
 
     if (page === 'startup') {
-        renderStartupServerOptions();
         startupLoad();
     }
 }
@@ -622,7 +563,7 @@ function renderFileServerOptions() {
         `).join('')
         : '<option value="">No servers available</option>';
 
-    if (serverExists(previous)) {
+    if (servers.some(server => server.id === previous)) {
         select.value = previous;
     } else {
         fileServerId = select.value || '';
@@ -724,8 +665,7 @@ function renderFiles(files) {
                                 ${
                                     isZip
                                         ? `
-                                            <button
-                                                data-file-extract="${name}">
+                                            <button data-file-extract="${name}">
                                                 Extract
                                             </button>
                                         `
@@ -752,11 +692,9 @@ function formatSize(bytes) {
     const size = Number(bytes) || 0;
 
     if (size < 1024) return `${size} B`;
-
     if (size < 1024 * 1024) {
         return `${(size / 1024).toFixed(1)} KB`;
     }
-
     if (size < 1024 * 1024 * 1024) {
         return `${(size / (1024 * 1024)).toFixed(1)} MB`;
     }
@@ -774,11 +712,9 @@ async function fileLoad() {
         return;
     }
 
-    if ($('file-list')) {
-        $('file-list').innerHTML = `
-            <div class="file-empty">Loading files...</div>
-        `;
-    }
+    $('file-list').innerHTML = `
+        <div class="file-empty">Loading files...</div>
+    `;
 
     try {
         const query = new URLSearchParams({
@@ -790,19 +726,14 @@ async function fileLoad() {
         );
 
         renderBreadcrumb();
-
-        renderFiles(
-            Array.isArray(data.files) ? data.files : []
-        );
+        renderFiles(Array.isArray(data.files) ? data.files : []);
 
     } catch (error) {
-        if ($('file-list')) {
-            $('file-list').innerHTML = `
-                <div class="file-empty">
-                    ${escapeHTML(error.message)}
-                </div>
-            `;
-        }
+        $('file-list').innerHTML = `
+            <div class="file-empty">
+                ${escapeHTML(error.message)}
+            </div>
+        `;
     }
 }
 
@@ -833,13 +764,13 @@ function fileChooseUpload() {
 }
 
 function setUploadProgress(percent, label) {
-    const status = $('upload-status');
-    const progress = $('upload-progress');
+    if ($('upload-status')) {
+        $('upload-status').hidden = false;
+    }
 
-    if (status) status.hidden = false;
-
-    if (progress) {
-        progress.value = Math.max(0, Math.min(100, percent));
+    if ($('upload-progress')) {
+        $('upload-progress').value =
+            Math.max(0, Math.min(100, percent));
     }
 
     if ($('upload-status-percent')) {
@@ -862,7 +793,6 @@ async function uploadFiles(fileList) {
     if (!fileServerId || uploadBusy) return;
 
     const files = Array.from(fileList || []);
-
     if (!files.length) return;
 
     uploadBusy = true;
@@ -891,11 +821,7 @@ async function uploadFiles(fileList) {
             formData
         );
 
-        setUploadProgress(
-            100,
-            result.message || 'Upload complete.'
-        );
-
+        setUploadProgress(100, result.message || 'Upload complete.');
         notify(result.message || 'Upload completed successfully.');
 
         await fileLoad();
@@ -983,9 +909,7 @@ async function extractZip(name) {
     if (!confirm(
         `Extract "${name}" into the current directory?\n\n` +
         `Location: /${currentPath}`
-    )) {
-        return;
-    }
+    )) return;
 
     try {
         const data = await api(
@@ -1001,7 +925,6 @@ async function extractZip(name) {
         );
 
         notify(data.message || `Extracted ${name}.`);
-
         await fileLoad();
 
     } catch (error) {
@@ -1039,26 +962,13 @@ async function openFile(name) {
     }
 
     try {
-        if ($('editor-filename')) {
-            $('editor-filename').textContent = name;
-        }
+        $('editor-filename').textContent = name;
+        $('editor-path').textContent = file;
+        $('editor-language').textContent =
+            extension.toUpperCase() || 'TEXT';
 
-        if ($('editor-path')) {
-            $('editor-path').textContent = file;
-        }
-
-        if ($('editor-language')) {
-            $('editor-language').textContent =
-                extension.toUpperCase() || 'TEXT';
-        }
-
-        if ($('editor-status')) {
-            $('editor-status').textContent = 'Loading...';
-        }
-
-        if ($('code-editor')) {
-            $('code-editor').value = '';
-        }
+        $('editor-status').textContent = 'Loading...';
+        $('code-editor').value = '';
 
         switchPage('editor');
 
@@ -1069,14 +979,8 @@ async function openFile(name) {
         );
 
         editingFile = file;
-
-        if ($('code-editor')) {
-            $('code-editor').value = data.content ?? '';
-        }
-
-        if ($('editor-status')) {
-            $('editor-status').textContent = 'Loaded';
-        }
+        $('code-editor').value = data.content ?? '';
+        $('editor-status').textContent = 'Loaded';
 
     } catch (error) {
         switchPage('files');
@@ -1095,10 +999,7 @@ async function saveFile() {
     );
 
     setButtonLoading(button, true, 'Saving...');
-
-    if ($('editor-status')) {
-        $('editor-status').textContent = 'Saving...';
-    }
+    $('editor-status').textContent = 'Saving...';
 
     try {
         const data = await api(
@@ -1108,22 +1009,16 @@ async function saveFile() {
                 body: JSON.stringify({
                     action: 'save',
                     path: editingFile,
-                    content: $('code-editor')?.value ?? ''
+                    content: $('code-editor').value
                 })
             }
         );
 
-        if ($('editor-status')) {
-            $('editor-status').textContent = 'Saved';
-        }
-
+        $('editor-status').textContent = 'Saved';
         notify(data.message || 'File saved successfully.');
 
     } catch (error) {
-        if ($('editor-status')) {
-            $('editor-status').textContent = 'Save failed';
-        }
-
+        $('editor-status').textContent = 'Save failed';
         notify(error.message);
 
     } finally {
@@ -1148,35 +1043,23 @@ function fileCreate(type) {
 
     fileNameAction = type;
 
-    if ($('file-name-title')) {
-        $('file-name-title').textContent =
-            type === 'folder' ? 'Create Folder' : 'Create File';
-    }
+    $('file-name-title').textContent =
+        type === 'folder' ? 'Create Folder' : 'Create File';
 
-    if ($('file-name-label')) {
-        $('file-name-label').textContent =
-            type === 'folder' ? 'Folder Name' : 'File Name';
-    }
+    $('file-name-label').textContent =
+        type === 'folder' ? 'Folder Name' : 'File Name';
 
-    if ($('file-name-input')) {
-        $('file-name-input').value = '';
-    }
-
-    if ($('file-name-panel')) {
-        $('file-name-panel').hidden = false;
-    }
-
-    $('file-name-input')?.focus();
+    $('file-name-input').value = '';
+    $('file-name-panel').hidden = false;
+    $('file-name-input').focus();
 }
 
 function fileNameClose() {
-    if ($('file-name-panel')) {
-        $('file-name-panel').hidden = true;
-    }
+    $('file-name-panel').hidden = true;
 }
 
 async function fileNameSubmit() {
-    const name = $('file-name-input')?.value.trim();
+    const name = $('file-name-input').value.trim();
 
     if (
         !name ||
@@ -1204,7 +1087,6 @@ async function fileNameSubmit() {
         );
 
         fileNameClose();
-
         notify(data.message || 'Created successfully.');
 
         await fileLoad();
@@ -1250,7 +1132,6 @@ async function renameFile(oldName) {
         );
 
         notify(data.message || 'Renamed successfully.');
-
         await fileLoad();
 
     } catch (error) {
@@ -1265,9 +1146,7 @@ async function renameFile(oldName) {
 async function deleteFile(name) {
     if (!confirm(
         `Delete "${name}"?\n\nThis action cannot be undone.`
-    )) {
-        return;
-    }
+    )) return;
 
     try {
         const data = await api(
@@ -1282,7 +1161,6 @@ async function deleteFile(name) {
         );
 
         notify(data.message || 'Deleted successfully.');
-
         await fileLoad();
 
     } catch (error) {
@@ -1310,61 +1188,79 @@ function navigateBreadcrumb(index) {
 
 // ==========================================================
 // CUSTOM COMMANDS
-// Backend API:
+// Backend:
 // GET  /api/commands/:serverId
-// POST /api/commands/:serverId       { commands: [...] }
-// POST /api/commands/:serverId/run   { commandId }
+// POST /api/commands/:serverId { commands: [] }
+// POST /api/commands/:serverId/run { commandId }
 // ==========================================================
 
 function renderCommandServerOptions() {
     const select = $('command-server');
     if (!select) return;
 
-    const previous = commandServerId || select.value;
+    const previous = select.value;
 
     select.innerHTML = servers.length
         ? servers.map(server => `
             <option value="${escapeHTML(server.id)}">
                 ${escapeHTML(server.id)}
-                (${escapeHTML(server.status)})
             </option>
         `).join('')
         : '<option value="">No servers available</option>';
 
-    if (serverExists(previous)) {
+    if (servers.some(server => server.id === previous)) {
         select.value = previous;
-    } else {
-        commandServerId = select.value || '';
     }
 
-    commandServerId = select.value || '';
+    updateCommandServerInfo();
 }
 
-function getCommandServerId() {
-    const select = $('command-server');
+function updateCommandServerInfo() {
+    const id = $('command-server')?.value;
+    const info = $('command-server-info');
 
-    if (select?.value) {
-        commandServerId = select.value;
+    if (info) {
+        info.textContent = id
+            ? `Managing commands for: ${id}`
+            : 'No server selected';
+    }
+}
+
+function renderCommandServerOptions() {
+    const select = $('command-server');
+    if (!select) return;
+
+    const previous = select.value;
+
+    select.innerHTML = servers.length
+        ? servers.map(server => `
+            <option value="${escapeHTML(server.id)}">
+                ${escapeHTML(server.id)}
+            </option>
+        `).join('')
+        : '<option value="">No servers available</option>';
+
+    if (servers.some(server => server.id === previous)) {
+        select.value = previous;
     }
 
-    return commandServerId;
+    updateCommandServerInfo();
 }
 
 async function commandLoad() {
     const container = $('custom-command-list');
-    const serverId = getCommandServerId();
+    const serverId = $('command-server')?.value;
 
     if (!container) return;
 
     if (!serverId) {
         commandList = [];
-
         container.innerHTML = `
             <div class="file-empty">
-                Create a server first to manage custom commands.
+                Select a server to load custom commands.
             </div>
         `;
-
+        updateCommandServerInfo();
         return;
     }
 
@@ -1377,17 +1273,14 @@ async function commandLoad() {
             `/api/commands/${encodeURIComponent(serverId)}`
         );
 
-        if (getCommandServerId() !== serverId) return;
-
         commandList = Array.isArray(data.commands)
             ? data.commands
             : [];
 
         commandRender();
+        updateCommandServerInfo();
 
     } catch (error) {
-        commandList = [];
-
         container.innerHTML = `
             <div class="file-empty">
                 ${escapeHTML(error.message)}
@@ -1396,37 +1289,8 @@ async function commandLoad() {
     }
 }
 
-async function commandPersist(nextCommands, successMessage) {
-    const serverId = getCommandServerId();
-
-    if (!serverId) {
-        throw new Error('Select a server first.');
-    }
-
-    const data = await api(
-        `/api/commands/${encodeURIComponent(serverId)}`,
-        {
-            method: 'POST',
-            body: JSON.stringify({
-                commands: nextCommands
-            })
-        }
-    );
-
-    commandList = nextCommands;
-
-    commandRender();
-
-    if (successMessage) {
-        notify(data.message || successMessage);
-    }
-
-    return data;
-}
-
 function commandRender() {
     const container = $('custom-command-list');
-
     if (!container) return;
 
     if (!commandList.length) {
@@ -1455,8 +1319,7 @@ function commandRender() {
                     Run
                 </button>
 
-                <button
-                    data-command-edit="${escapeHTML(command.id)}">
+                <button data-command-edit="${escapeHTML(command.id)}">
                     Edit
                 </button>
 
@@ -1470,25 +1333,20 @@ function commandRender() {
 }
 
 function commandCreate() {
-    if (!getCommandServerId()) {
+    if (!$('command-server')?.value) {
         notify('Select a server first.');
         return;
     }
 
     editingCommandId = null;
 
-    if ($('command-modal-title')) {
-        $('command-modal-title').textContent = 'Add Custom Command';
-    }
+    $('command-modal-title').textContent = 'Add Custom Command';
+    $('command-id').value = '';
+    $('command-name').value = '';
+    $('command-description').value = '';
+    $('command-script').value = '';
 
-    if ($('command-id')) $('command-id').value = '';
-    if ($('command-name')) $('command-name').value = '';
-    if ($('command-description')) $('command-description').value = '';
-    if ($('command-script')) $('command-script').value = '';
-
-    if ($('command-modal')) {
-        $('command-modal').hidden = false;
-    }
+    $('command-modal').hidden = false;
 }
 
 function commandEdit(id) {
@@ -1503,43 +1361,32 @@ function commandEdit(id) {
 
     editingCommandId = id;
 
-    if ($('command-modal-title')) {
-        $('command-modal-title').textContent = 'Edit Custom Command';
-    }
+    $('command-modal-title').textContent = 'Edit Custom Command';
+    $('command-id').value = id;
+    $('command-name').value = command.name || '';
+    $('command-description').value = command.description || '';
+    $('command-script').value = command.command || '';
 
-    if ($('command-id')) $('command-id').value = id;
-    if ($('command-name')) $('command-name').value = command.name || '';
-    if ($('command-description')) {
-        $('command-description').value = command.description || '';
-    }
-    if ($('command-script')) {
-        $('command-script').value = command.command || '';
-    }
-
-    if ($('command-modal')) {
-        $('command-modal').hidden = false;
-    }
+    $('command-modal').hidden = false;
 }
 
 function commandModalClose() {
-    if ($('command-modal')) {
-        $('command-modal').hidden = true;
-    }
+    $('command-modal').hidden = true;
 }
 
 async function commandSave() {
-    const serverId = getCommandServerId();
+    const serverId = $('command-server')?.value;
 
     if (!serverId) {
         notify('Select a server first.');
         return;
     }
 
-    const name = $('command-name')?.value.trim();
-    const description = $('command-description')?.value.trim() || '';
-    const commandText = $('command-script')?.value.trim();
+    const name = $('command-name').value.trim();
+    const description = $('command-description').value.trim();
+    const command = $('command-script').value.trim();
 
-    if (!name || !commandText) {
+    if (!name || !command) {
         notify('Command name and command are required.');
         return;
     }
@@ -1551,43 +1398,46 @@ async function commandSave() {
     setButtonLoading(button, true, 'Saving...');
 
     try {
-        let nextCommands = [...commandList];
+        let updatedCommands = [...commandList];
 
-        if (editingCommandId !== null) {
-            const index = nextCommands.findIndex(
-                item => String(item.id) === String(editingCommandId)
+        if (editingCommandId) {
+            updatedCommands = updatedCommands.map(item =>
+                String(item.id) === String(editingCommandId)
+                    ? {
+                        ...item,
+                        name,
+                        description,
+                        command
+                    }
+                    : item
             );
-
-            if (index === -1) {
-                throw new Error('Command not found.');
-            }
-
-            nextCommands[index] = {
-                ...nextCommands[index],
-                name,
-                description,
-                command: commandText
-            };
         } else {
-            const id = (
-                globalThis.crypto?.randomUUID?.() ||
-                `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
-            );
-
-            nextCommands.push({
-                id,
+            updatedCommands.push({
+                id: `cmd_${Date.now()}`,
                 name,
                 description,
-                command: commandText
+                command
             });
         }
 
-        await commandPersist(
-            nextCommands,
-            'Command saved successfully.'
+        const data = await api(
+            `/api/commands/${encodeURIComponent(serverId)}`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    commands: updatedCommands
+                })
+            }
         );
 
+        commandList = Array.isArray(data.commands)
+            ? data.commands
+            : updatedCommands;
+
         commandModalClose();
+        commandRender();
+
+        notify(data.message || 'Command saved successfully.');
 
     } catch (error) {
         notify(error.message);
@@ -1597,25 +1447,42 @@ async function commandSave() {
 }
 
 async function commandDelete(id) {
+    const serverId = $('command-server')?.value;
+
+    if (!serverId) {
+        notify('Select a server first.');
+        return;
+    }
+
     const command = commandList.find(
         item => String(item.id) === String(id)
     );
 
-    if (!confirm(
-        `Delete command "${command?.name || id}"?`
-    )) {
+    if (!confirm(`Delete command "${command?.name || id}"?`)) {
         return;
     }
 
     try {
-        const nextCommands = commandList.filter(
+        const updatedCommands = commandList.filter(
             item => String(item.id) !== String(id)
         );
 
-        await commandPersist(
-            nextCommands,
-            'Command deleted successfully.'
+        const data = await api(
+            `/api/commands/${encodeURIComponent(serverId)}`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    commands: updatedCommands
+                })
+            }
         );
+
+        commandList = Array.isArray(data.commands)
+            ? data.commands
+            : updatedCommands;
+
+        commandRender();
+        notify(data.message || 'Command deleted.');
 
     } catch (error) {
         notify(error.message);
@@ -1623,6 +1490,13 @@ async function commandDelete(id) {
 }
 
 async function commandRun(id) {
+    const serverId = $('command-server')?.value;
+
+    if (!serverId) {
+        notify('Select a server first.');
+        return;
+    }
+
     const command = commandList.find(
         item => String(item.id) === String(id)
     );
@@ -1632,19 +1506,10 @@ async function commandRun(id) {
         return;
     }
 
-    const serverId = getCommandServerId();
-
-    if (!serverId) {
-        notify('Select a server first.');
-        return;
-    }
-
     if (!confirm(
         `Execute "${command.name}"?\n\n` +
         'This command will run locally with Termux user permissions.'
-    )) {
-        return;
-    }
+    )) return;
 
     const output = $('command-output');
 
@@ -1681,7 +1546,8 @@ async function commandRun(id) {
 
     } catch (error) {
         if (output) {
-            output.textContent = `Execution failed:\n${error.message}`;
+            output.textContent =
+                `Execution failed:\n${error.message}`;
         }
 
         notify(error.message);
@@ -1696,16 +1562,11 @@ function commandClearOutput() {
 
 // ==========================================================
 // STARTUP CONFIGURATION
-// Backend API:
-// GET  /api/startup/:id
-// POST /api/startup/:id
-//      { startupCommand, installCommand, entry, environment }
-// POST /api/install/:id
+// Backend uses entry, not mainFile.
 // ==========================================================
 
 function renderStartupServerOptions() {
     const select = $('startup-server');
-
     if (!select) return;
 
     const previous = select.value;
@@ -1718,39 +1579,32 @@ function renderStartupServerOptions() {
         `).join('')
         : '<option value="">No servers available</option>';
 
-    if (serverExists(previous)) {
+    if (servers.some(server => server.id === previous)) {
         select.value = previous;
-    }
-
-    if (!select.value && servers.length) {
-        select.value = servers[0].id;
     }
 }
 
 function environmentAdd(key = '', value = '') {
     const container = $('environment-list');
-
     if (!container) return;
 
     const row = document.createElement('div');
-
     row.className = 'environment-row';
 
     row.innerHTML = `
         <input class="environment-key"
-            placeholder="VARIABLE_NAME">
+            placeholder="VARIABLE_NAME"
+            value="${escapeHTML(key)}">
 
         <input class="environment-value"
-            placeholder="Variable value">
+            placeholder="Variable value"
+            value="${escapeHTML(value)}">
 
         <button type="button" class="danger"
             data-environment-remove>
             Remove
         </button>
     `;
-
-    row.querySelector('.environment-key').value = key;
-    row.querySelector('.environment-value').value = value;
 
     container.appendChild(row);
 }
@@ -1775,13 +1629,15 @@ function environmentRead() {
 }
 
 async function startupLoad() {
-    if (startupLoading) return;
-
     const id = $('startup-server')?.value;
 
-    if (!id) return;
-
-    startupLoading = true;
+    if (!id) {
+        if ($('startup-status')) {
+            $('startup-status').hidden = false;
+            $('startup-status').textContent = 'Select a server first.';
+        }
+        return;
+    }
 
     const status = $('startup-status');
 
@@ -1795,34 +1651,24 @@ async function startupLoad() {
             `/api/startup/${encodeURIComponent(id)}`
         );
 
-        if ($('startup-server')?.value !== id) return;
-
         const config = data.config || data;
 
-        if ($('startup-command')) {
-            $('startup-command').value =
-                config.startupCommand ??
-                config.startupCommandText ??
-                '';
-        }
+        $('startup-command').value =
+            config.startupCommand ??
+            config.startupCommandText ??
+            '';
 
-        if ($('install-command')) {
-            $('install-command').value =
-                config.installCommand ?? '';
-        }
+        $('install-command').value =
+            config.installCommand ?? '';
 
-        if ($('startup-main-file')) {
-            $('startup-main-file').value =
-                config.entry ??
-                config.mainFile ??
-                '';
-        }
+        $('startup-main-file').value =
+            config.entry ??
+            config.mainFile ??
+            '';
 
         const environment = config.environment || {};
 
-        if ($('environment-list')) {
-            $('environment-list').innerHTML = '';
-        }
+        $('environment-list').innerHTML = '';
 
         Object.entries(environment).forEach(([key, value]) => {
             environmentAdd(key, value);
@@ -1843,9 +1689,6 @@ async function startupLoad() {
         }
 
         notify(error.message);
-
-    } finally {
-        startupLoading = false;
     }
 }
 
@@ -1867,9 +1710,9 @@ async function startupSave() {
     }
 
     const config = {
-        startupCommand: $('startup-command')?.value.trim() || '',
-        installCommand: $('install-command')?.value.trim() || '',
-        entry: $('startup-main-file')?.value.trim() || '',
+        startupCommand: $('startup-command').value.trim(),
+        installCommand: $('install-command').value.trim(),
+        entry: $('startup-main-file').value.trim(),
         environment
     };
 
@@ -1903,7 +1746,6 @@ async function startupSave() {
             $('startup-status').hidden = false;
             $('startup-status').textContent = error.message;
         }
-
     } finally {
         setButtonLoading(button, false);
     }
@@ -1919,9 +1761,7 @@ async function startupInstall() {
 
     if (!confirm(
         `Run the install command for server "${id}"?`
-    )) {
-        return;
-    }
+    )) return;
 
     const button = document.querySelector(
         '#startup-page .config-actions button:last-child'
@@ -1957,7 +1797,6 @@ async function startupInstall() {
             $('startup-status').hidden = false;
             $('startup-status').textContent = error.message;
         }
-
     } finally {
         setButtonLoading(button, false);
     }
@@ -1968,10 +1807,7 @@ async function startupInstall() {
 // ==========================================================
 
 function bindEvents() {
-    $('server-type')?.addEventListener(
-        'change',
-        updateEntryField
-    );
+    $('server-type')?.addEventListener('change', updateEntryField);
 
     document.querySelectorAll('.nav-item').forEach(button => {
         button.addEventListener('click', () => {
@@ -2032,15 +1868,13 @@ function bindEvents() {
         fileLoad();
     });
 
-    $('command-server')?.addEventListener('change', event => {
-        commandServerId = event.target.value;
+    $('command-server')?.addEventListener('change', () => {
         commandList = [];
+        updateCommandServerInfo();
         commandLoad();
     });
 
-    $('startup-server')?.addEventListener('change', () => {
-        startupLoad();
-    });
+    $('startup-server')?.addEventListener('change', startupLoad);
 
     $('file-upload-input')?.addEventListener('change', event => {
         uploadFiles(event.target.files);
@@ -2092,9 +1926,7 @@ function bindEvents() {
     });
 
     $('file-name-input')?.addEventListener('keydown', event => {
-        if (event.key === 'Enter') {
-            fileNameSubmit();
-        }
+        if (event.key === 'Enter') fileNameSubmit();
     });
 
     $('code-editor')?.addEventListener('input', () => {
@@ -2176,8 +2008,8 @@ window.directorySelect = directorySelect;
 window.commandCreate = commandCreate;
 window.commandModalClose = commandModalClose;
 window.commandSave = commandSave;
-window.commandClearOutput = commandClearOutput;
 window.commandLoad = commandLoad;
+window.commandClearOutput = commandClearOutput;
 
 window.startupLoad = startupLoad;
 window.startupSave = startupSave;
