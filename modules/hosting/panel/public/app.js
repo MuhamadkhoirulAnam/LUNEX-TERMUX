@@ -1,3 +1,4 @@
+
 'use strict';
 
 const $ = id => document.getElementById(id);
@@ -119,7 +120,7 @@ function serverCard(server) {
 
                         <button class="danger"
                             data-action="delete"
-                            data-id="${id}">Delete</button>
+                            data-id="${id}">Remove</button>
                     `
                 }
 
@@ -201,32 +202,43 @@ async function serverAction(action, id) {
     const labels = {
         start: 'menjalankan',
         stop: 'menghentikan',
-        restart: 'merestart',
-        delete: 'menghapus pendaftaran server'
+        restart: 'merestart'
     };
 
-    let confirmation;
-
     if (action === 'delete') {
-        confirmation =
-            `Hapus server ${id} dari LUNEX Hosting Panel?\n\n` +
-            'Konfigurasi pendaftaran akan dihapus.\n' +
-            'Folder proyek, source code, node_modules, dan file Termux tetap aman.\n\n' +
-            'Tindakan ini tidak dapat dibatalkan.';
-    } else {
-        confirmation = `Yakin ingin ${labels[action]} server ${id}?`;
-    }
+        const server = servers.find(item => item.id === id);
 
-    if (!confirm(confirmation)) {
-        return;
+        if (server && server.status === 'running') {
+            notify('Hentikan server terlebih dahulu sebelum Remove.');
+            return;
+        }
+
+        const confirmation =
+            `Remove server ${id} dari LUNEX Hosting Panel?\n\n` +
+            'Server hanya dihilangkan dari daftar panel.\n' +
+            'Folder proyek, source code, node_modules, konfigurasi hosting, ' +
+            'dan file Termux tidak akan dihapus.\n\n' +
+            'Server tidak akan dihentikan oleh aksi ini.';
+
+        if (!confirm(confirmation)) {
+            return;
+        }
+
+    } else {
+        const confirmation =
+            `Yakin ingin ${labels[action]} server ${id}?`;
+
+        if (!confirm(confirmation)) {
+            return;
+        }
     }
 
     try {
         const endpoint = action === 'delete'
-            ? '/api/delete'
+            ? '/api/remove'
             : `/api/${action}`;
 
-        await api(endpoint, {
+        const data = await api(endpoint, {
             method: 'POST',
             body: JSON.stringify({ id })
         });
@@ -237,7 +249,8 @@ async function serverAction(action, id) {
             start: `Server ${id} berhasil dijalankan.`,
             stop: `Server ${id} berhasil dihentikan.`,
             restart: `Server ${id} berhasil direstart.`,
-            delete: `Server ${id} berhasil dihapus dari panel. Folder proyek tetap aman.`
+            delete: data.message ||
+                `Server ${id} berhasil dihilangkan dari panel.`
         };
 
         notify(messages[action]);
