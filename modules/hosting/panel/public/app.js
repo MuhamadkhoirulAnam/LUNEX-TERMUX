@@ -114,8 +114,12 @@ function serverCard(server) {
                     `
                     : `
                         <button
-                            data-action="restart"
+                            data-action="start"
                             data-id="${id}">Start</button>
+
+                        <button class="danger"
+                            data-action="delete"
+                            data-id="${id}">Delete</button>
                     `
                 }
 
@@ -189,7 +193,7 @@ async function loadData(showError = true) {
 // ==========================================================
 
 async function serverAction(action, id) {
-    if (!['start', 'stop', 'restart'].includes(action)) {
+    if (!['start', 'stop', 'restart', 'delete'].includes(action)) {
         notify('Aksi server tidak valid.');
         return;
     }
@@ -197,16 +201,32 @@ async function serverAction(action, id) {
     const labels = {
         start: 'menjalankan',
         stop: 'menghentikan',
-        restart: 'merestart'
+        restart: 'merestart',
+        delete: 'menghapus pendaftaran server'
     };
 
-    if (!confirm(`Yakin ingin ${labels[action]} server ${id}?`)) {
+    let confirmation;
+
+    if (action === 'delete') {
+        confirmation =
+            `Hapus server ${id} dari LUNEX Hosting Panel?\n\n` +
+            'Konfigurasi pendaftaran akan dihapus.\n' +
+            'Folder proyek, source code, node_modules, dan file Termux tetap aman.\n\n' +
+            'Tindakan ini tidak dapat dibatalkan.';
+    } else {
+        confirmation = `Yakin ingin ${labels[action]} server ${id}?`;
+    }
+
+    if (!confirm(confirmation)) {
         return;
     }
 
     try {
-        // Output terminal sengaja tidak ditampilkan.
-        await api(`/api/${action}`, {
+        const endpoint = action === 'delete'
+            ? '/api/delete'
+            : `/api/${action}`;
+
+        await api(endpoint, {
             method: 'POST',
             body: JSON.stringify({ id })
         });
@@ -216,7 +236,8 @@ async function serverAction(action, id) {
         const messages = {
             start: `Server ${id} berhasil dijalankan.`,
             stop: `Server ${id} berhasil dihentikan.`,
-            restart: `Server ${id} berhasil direstart.`
+            restart: `Server ${id} berhasil direstart.`,
+            delete: `Server ${id} berhasil dihapus dari panel. Folder proyek tetap aman.`
         };
 
         notify(messages[action]);
