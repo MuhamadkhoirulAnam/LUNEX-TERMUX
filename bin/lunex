@@ -1,8 +1,23 @@
 #!/data/data/com.termux/files/usr/bin/bash
 
+# ==========================================================
+# LUNEX TERMINAL - MAIN EXECUTABLE
+# File: bin/lunex
+# ==========================================================
+
 set -o pipefail
 
+# ----------------------------------------------------------
+# ROOT DIRECTORY
+# ----------------------------------------------------------
+
 LUNEX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+export LUNEX_ROOT
+
+# ----------------------------------------------------------
+# LOAD CORE FILES
+# ----------------------------------------------------------
 
 for file in \
     "$LUNEX_ROOT/core/config.sh" \
@@ -14,12 +29,42 @@ do
         echo "LUNEX ERROR: Missing core file: $file"
         exit 1
     fi
-    source "$file"
+
+    source "$file" || {
+        echo "LUNEX ERROR: Failed loading $(basename "$file")"
+        exit 1
+    }
 done
+
+# ----------------------------------------------------------
+# LOAD DEFAULT CONFIGURATION
+# ----------------------------------------------------------
+
+if [[ -f "$LUNEX_ROOT/config/default.conf" ]]; then
+    source "$LUNEX_ROOT/config/default.conf"
+fi
+
+# ----------------------------------------------------------
+# COMMAND EXECUTION
+# ----------------------------------------------------------
 
 if [[ $# -gt 0 ]]; then
     lunex_dispatch "$@"
-else
-    open_module dashboard
+    exit $?
+fi
+
+# ----------------------------------------------------------
+# INTERACTIVE DASHBOARD
+# ----------------------------------------------------------
+
+if ! open_module dashboard; then
+    echo "LUNEX ERROR: Dashboard module could not be loaded."
+    exit 1
+fi
+
+if declare -F dashboard_menu >/dev/null 2>&1; then
     dashboard_menu
+else
+    echo "LUNEX ERROR: dashboard_menu function not found."
+    exit 1
 fi
