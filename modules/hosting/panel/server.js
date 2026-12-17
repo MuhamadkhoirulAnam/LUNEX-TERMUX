@@ -5,26 +5,39 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const HOSTING_FILE = path.join(ROOT, 'modules/hosting/hosting.sh');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-const DATA_DIR = path.join(os.homedir(), '.local/share/lunex/hosting');
+const HOME_DIR = path.resolve(os.homedir());
+const SHARED_DIR = path.join(HOME_DIR, 'storage/shared');
+
+const DATA_DIR = path.join(HOME_DIR, '.local/share/lunex/hosting');
 const INSTANCES_DIR = path.join(DATA_DIR, 'instances');
 const LOGS_DIR = path.join(DATA_DIR, 'logs');
+const COMMANDS_DIR = path.join(DATA_DIR, 'commands');
 
 const HOST = '127.0.0.1';
 const PORT = 8080;
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 
 const MAX_BODY = 1024 * 1024;
 const MAX_FILE = 512 * 1024;
 const MAX_UPLOAD = 100 * 1024 * 1024;
 const MAX_UPLOAD_FILES = 100;
 
-for (const dir of [INSTANCES_DIR, LOGS_DIR]) {
+const COMMAND_TIMEOUT = 120000;
+const MAX_COMMAND_OUTPUT = 1024 * 1024;
+const MAX_COMMANDS = 50;
+
+for (const dir of [
+    INSTANCES_DIR,
+    LOGS_DIR,
+    COMMANDS_DIR
+]) {
     fs.mkdirSync(dir, { recursive: true });
 }
 
@@ -59,7 +72,7 @@ function validPort(port) {
 
 function instanceFile(id, extension) {
     if (!safeId(id)) {
-        throw new Error('ID server tidak valid.');
+        throw new Error('Invalid server ID.');
     }
 
     return path.join(INSTANCES_DIR, `${id}.${extension}`);
@@ -91,8 +104,19 @@ function getInstance(id) {
         type,
         port,
         directory: path.resolve(directory),
-        entry: readFile(instanceFile(id, 'entry'))
+        entry: readFile(instanceFile(id, 'entry')),
+        startupCommand: readFile(instanceFile(id, 'startup-command')),
+        installCommand: readFile(instanceFile(id, 'install-command')),
+        environment: readJSONFile(instanceFile(id, 'environment.json'), {})
     };
+}
+
+function readJSONFile(file, fallback) {
+    try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+        return fallback;
+    }
 }
 
 function isRunning(id) {
@@ -170,7 +194,7 @@ function readBody(req) {
             if (size > MAX_BODY) {
                 rejected = true;
                 req.resume();
-                reject(new Error('Request terlalu besar.'));
+                reject(new Error('Request body is too large.'));
                 return;
             }
 
@@ -183,7 +207,7 @@ function readBody(req) {
             try {
                 resolve(JSON.parse(body || '{}'));
             } catch {
-                reject(new Error('Format JSON tidak valid.'));
+                reject(new Error('Invalid JSON format.'));
             }
         });
 
@@ -203,7 +227,7 @@ function runHosting(action, args = []) {
     if (!scripts[action]) {
         return {
             success: false,
-            output: 'Aksi tidak valid.'
+            output: 'Invalid action.'
         };
     }
 
@@ -231,6 +255,302 @@ function runHosting(action, args = []) {
 }
 
 // ==========================================================
+// DIRECTORY BROWSER
+// ==========================================================
+
+function getAllowedRoots() {
+    const roots = [HOME_DIR];
+
+    try {
+        if (fs.existsSync(SHARED_DIR)) {
+            roots.push(fs.realpathSync(SHARED_DIR));
+        }
+    } catch {}
+
+    return [...new Set(roots)];
+}
+
+function isInsideRoot(target, root) {
+    const relative = path.relative(root, target);
+
+    return relative === '' ||
+        (
+            relative !== '..' &&
+            !relative.startsWith('..' + path.sep) &&
+            !path.isAbsolute(relative)
+        );
+}
+
+function expandDirectory(input) {
+    let value = String(input || '').trim();
+
+    if (!value || value === '~') {
+        value = HOME_DIR;
+    } else if (value.startsWith('~/')) {
+        value = path.join(HOME_DIR, value.slice(2));
+    }
+
+    return path.resolve(value);
+}
+
+function validateBrowserDirectory(input, allowMissing = false) {
+    const requested = expandDirectory(input);
+    const roots = getAllowedRoots();
+
+    let existing = requested;
+
+    while (!fs.existsSync(existing)) {
+        const parent = path.dirname(existing);
+
+        if (parent === existing) {
+            throw new Error('Directory does not exist.');
+        }
+
+        existing = parent;
+    }
+
+    const realExisting = fs.realpathSync(existing);
+
+    const allowed = roots.some(root => {
+        let realRoot;
+
+        try {
+            realRoot = fs.realpathSync(root);
+        } catch {
+            return false;
+        }
+
+        return isInsideRoot(realExisting, realRoot);
+    });
+
+    if (!allowed) {
+        throw new Error(
+            'Access denied. Only Termux Home and Android Shared Storage are allowed.'
+        );
+    }
+
+    if (!allowMissing && !fs.existsSync(requested)) {
+        throw new Error('Directory does not exist.');
+    }
+
+    if (fs.existsSync(requested)) {
+        const realRequested = fs.realpathSync(requested);
+
+        const valid = roots.some(root => {
+            try {
+                return isInsideRoot(
+                    realRequested,
+                    fs.realpathSync(root)
+                );
+            } catch {
+                return false;
+            }
+        });
+
+        if (!valid) {
+            throw new Error('Directory is outside allowed locations.');
+        }
+
+        if (!fs.statSync(realRequested).isDirectory()) {
+            throw new Error('Selected path is not a directory.');
+        }
+
+        return realRequested;
+    }
+
+    return requested;
+}
+
+function listDirectories(input) {
+    const directory = validateBrowserDirectory(input || HOME_DIR);
+
+    const parent = path.dirname(directory);
+    const directories = [];
+
+    for (const item of fs.readdirSync(directory, {
+        withFileTypes: true
+    })) {
+        if (!item.isDirectory() && !item.isSymbolicLink()) {
+            continue;
+        }
+
+        const fullPath = path.join(directory, item.name);
+
+        try {
+            const realPath = fs.realpathSync(fullPath);
+
+            const allowed = getAllowedRoots().some(root => {
+                try {
+                    return isInsideRoot(
+                        realPath,
+                        fs.realpathSync(root)
+                    );
+                } catch {
+                    return false;
+                }
+            });
+
+            if (!allowed || !fs.statSync(realPath).isDirectory()) {
+                continue;
+            }
+
+            directories.push({
+                name: item.name,
+                path: realPath
+            });
+        } catch {}
+    }
+
+    directories.sort((a, b) => a.name.localeCompare(b.name));
+
+    return {
+        current: directory,
+        parent: directory === HOME_DIR ? null : parent,
+        directories
+    };
+}
+
+function createServerDirectory(input) {
+    const requested = validateBrowserDirectory(input || HOME_DIR, true);
+
+    fs.mkdirSync(requested, { recursive: true });
+
+    return validateBrowserDirectory(requested);
+}
+
+// ==========================================================
+// CUSTOM COMMANDS
+// ==========================================================
+
+function commandsFile(id) {
+    if (!safeId(id)) {
+        throw new Error('Invalid server ID.');
+    }
+
+    return path.join(COMMANDS_DIR, `${id}.json`);
+}
+
+function getCustomCommands(id) {
+    const instance = getInstance(id);
+
+    if (!instance) {
+        throw new Error('Server not found.');
+    }
+
+    const commands = readJSONFile(commandsFile(id), []);
+
+    if (!Array.isArray(commands)) return [];
+
+    return commands;
+}
+
+function saveCustomCommands(id, input) {
+    if (!getInstance(id)) {
+        throw new Error('Server not found.');
+    }
+
+    if (!Array.isArray(input) || input.length > MAX_COMMANDS) {
+        throw new Error(`Maximum ${MAX_COMMANDS} custom commands allowed.`);
+    }
+
+    const commands = input.map(item => {
+        if (!item || typeof item !== 'object') {
+            throw new Error('Invalid command data.');
+        }
+
+        const name = String(item.name || '').trim();
+        const command = String(item.command || '').trim();
+        const description = String(item.description || '').trim();
+
+        if (!name || name.length > 60) {
+            throw new Error('Command name must be 1–60 characters.');
+        }
+
+        if (!command || command.length > 4000) {
+            throw new Error('Command must be 1–4000 characters.');
+        }
+
+        if (description.length > 250) {
+            throw new Error('Description is too long.');
+        }
+
+        const idValue = /^[a-f0-9-]{36}$/i.test(String(item.id || ''))
+            ? String(item.id)
+            : crypto.randomUUID();
+
+        return {
+            id: idValue,
+            name,
+            command,
+            description
+        };
+    });
+
+    const ids = new Set();
+
+    for (const command of commands) {
+        if (ids.has(command.id)) {
+            throw new Error('Duplicate command ID.');
+        }
+
+        ids.add(command.id);
+    }
+
+    fs.writeFileSync(
+        commandsFile(id),
+        JSON.stringify(commands, null, 2),
+        'utf8'
+    );
+
+    return commands;
+}
+
+function runCustomCommand(id, commandId) {
+    const instance = getInstance(id);
+
+    if (!instance) {
+        throw new Error('Server not found.');
+    }
+
+    const commands = getCustomCommands(id);
+    const command = commands.find(item => item.id === commandId);
+
+    if (!command) {
+        throw new Error('Custom command not found.');
+    }
+
+    if (!fs.existsSync(instance.directory)) {
+        throw new Error('Server directory does not exist.');
+    }
+
+    // Commands execute with the permissions of the Termux user.
+    const result = spawnSync(
+        'bash',
+        ['-c', command.command],
+        {
+            cwd: instance.directory,
+            encoding: 'utf8',
+            timeout: COMMAND_TIMEOUT,
+            maxBuffer: MAX_COMMAND_OUTPUT,
+            env: process.env
+        }
+    );
+
+    const output = (
+        (result.stdout || '') +
+        (result.stderr || '')
+    ).slice(0, MAX_COMMAND_OUTPUT);
+
+    return {
+        success: !result.error && result.status === 0,
+        command: command.name,
+        output: output || '(No output)',
+        exitCode: result.status,
+        error: result.error ? result.error.message : ''
+    };
+}
+
+// ==========================================================
 // FILE MANAGER
 // ==========================================================
 
@@ -238,7 +558,7 @@ function getSafePath(id, relativePath = '') {
     const instance = getInstance(id);
 
     if (!instance) {
-        throw new Error('Server tidak ditemukan.');
+        throw new Error('Server not found.');
     }
 
     const base = fs.realpathSync(instance.directory);
@@ -248,7 +568,7 @@ function getSafePath(id, relativePath = '') {
         requested !== base &&
         !requested.startsWith(base + path.sep)
     ) {
-        throw new Error('Akses direktori ditolak.');
+        throw new Error('Directory access denied.');
     }
 
     let existing = requested;
@@ -257,7 +577,7 @@ function getSafePath(id, relativePath = '') {
         const parent = path.dirname(existing);
 
         if (parent === existing) {
-            throw new Error('Path tidak valid.');
+            throw new Error('Invalid path.');
         }
 
         existing = parent;
@@ -269,7 +589,7 @@ function getSafePath(id, relativePath = '') {
         realExisting !== base &&
         !realExisting.startsWith(base + path.sep)
     ) {
-        throw new Error('Akses symlink di luar direktori server ditolak.');
+        throw new Error('Symlink outside server directory is not allowed.');
     }
 
     if (fs.existsSync(requested)) {
@@ -279,7 +599,7 @@ function getSafePath(id, relativePath = '') {
             realRequested !== base &&
             !realRequested.startsWith(base + path.sep)
         ) {
-            throw new Error('Akses symlink di luar direktori server ditolak.');
+            throw new Error('Symlink outside server directory is not allowed.');
         }
     }
 
@@ -296,7 +616,7 @@ function validateItemName(name) {
         name.includes('\\') ||
         name.includes('\0')
     ) {
-        throw new Error('Nama file atau folder tidak valid.');
+        throw new Error('Invalid file or folder name.');
     }
 
     return name.trim();
@@ -306,7 +626,7 @@ function listFiles(id, relativePath = '') {
     const directory = getSafePath(id, relativePath);
 
     if (!fs.statSync(directory).isDirectory()) {
-        throw new Error('Path bukan direktori.');
+        throw new Error('Path is not a directory.');
     }
 
     return fs.readdirSync(directory, {
@@ -355,10 +675,7 @@ function readRawBody(req, limit = MAX_UPLOAD) {
                 chunks.length = 0;
                 req.resume();
 
-                reject(
-                    new Error('Ukuran upload melebihi batas 100 MB.')
-                );
-
+                reject(new Error('Upload exceeds the 100 MB limit.'));
                 return;
             }
 
@@ -388,7 +705,7 @@ function parseMultipart(buffer, contentType) {
     const boundary = match && (match[1] || match[2]).trim();
 
     if (!boundary) {
-        throw new Error('Boundary multipart tidak ditemukan.');
+        throw new Error('Multipart boundary not found.');
     }
 
     const delimiter = Buffer.from('--' + boundary);
@@ -462,8 +779,7 @@ function parseMultipart(buffer, contentType) {
 
                 if (files.length > MAX_UPLOAD_FILES) {
                     throw new Error(
-                        'Maksimal ' + MAX_UPLOAD_FILES +
-                        ' file dalam satu upload.'
+                        `Maximum ${MAX_UPLOAD_FILES} files per upload.`
                     );
                 }
             }
@@ -473,7 +789,7 @@ function parseMultipart(buffer, contentType) {
     }
 
     if (!files.length) {
-        throw new Error('Tidak ada file yang dipilih untuk diupload.');
+        throw new Error('No files selected for upload.');
     }
 
     return files;
@@ -481,19 +797,19 @@ function parseMultipart(buffer, contentType) {
 
 async function uploadFiles(id, req, relativePath = '') {
     if (!safeId(id)) {
-        throw new Error('ID server tidak valid.');
+        throw new Error('Invalid server ID.');
     }
 
     const directory = getSafePath(id, relativePath);
 
     if (!fs.statSync(directory).isDirectory()) {
-        throw new Error('Folder tujuan upload bukan direktori.');
+        throw new Error('Upload destination is not a directory.');
     }
 
     const contentType = req.headers['content-type'] || '';
 
     if (!/^multipart\/form-data\b/i.test(contentType)) {
-        throw new Error('Format upload harus multipart/form-data.');
+        throw new Error('Upload must use multipart/form-data.');
     }
 
     const buffer = await readRawBody(req);
@@ -502,12 +818,9 @@ async function uploadFiles(id, req, relativePath = '') {
     const destinations = [];
     const names = new Set();
 
-    // Periksa semua nama dan tujuan sebelum menulis file.
     for (const file of files) {
         if (names.has(file.name)) {
-            throw new Error(
-                'Nama file duplikat dalam upload: ' + file.name
-            );
+            throw new Error('Duplicate filename: ' + file.name);
         }
 
         names.add(file.name);
@@ -519,8 +832,7 @@ async function uploadFiles(id, req, relativePath = '') {
 
         if (fs.existsSync(target)) {
             throw new Error(
-                'File "' + file.name +
-                '" sudah ada. Tidak ada file yang ditimpa.'
+                `File "${file.name}" already exists. Existing files are not overwritten.`
             );
         }
 
@@ -542,21 +854,20 @@ async function uploadFiles(id, req, relativePath = '') {
             uploaded++;
         }
     } catch (error) {
-        // Rollback file yang sudah sempat dibuat.
         for (const file of destinations.slice(0, uploaded)) {
             try {
                 fs.unlinkSync(file.target);
             } catch {}
         }
 
-        throw new Error('Upload gagal: ' + error.message);
+        throw new Error('Upload failed: ' + error.message);
     }
 
     return {
         success: true,
         count: uploaded,
         files: destinations.map(file => file.name),
-        message: uploaded + ' file berhasil diupload.'
+        message: `${uploaded} file(s) uploaded successfully.`
     };
 }
 
@@ -568,13 +879,13 @@ function extractZip(id, relativePath, archiveName) {
     const name = validateItemName(archiveName);
 
     if (!/\.zip$/i.test(name)) {
-        throw new Error('File yang dipilih bukan ZIP.');
+        throw new Error('Selected file is not a ZIP archive.');
     }
 
     const directory = getSafePath(id, relativePath);
 
     if (!fs.statSync(directory).isDirectory()) {
-        throw new Error('Folder tujuan ekstrak tidak valid.');
+        throw new Error('Invalid extraction destination.');
     }
 
     const archive = getSafePath(
@@ -583,7 +894,7 @@ function extractZip(id, relativePath, archiveName) {
     );
 
     if (!fs.existsSync(archive)) {
-        throw new Error('File ZIP tidak ditemukan.');
+        throw new Error('ZIP archive not found.');
     }
 
     const archiveStats = fs.lstatSync(archive);
@@ -592,11 +903,9 @@ function extractZip(id, relativePath, archiveName) {
         archiveStats.isSymbolicLink() ||
         !archiveStats.isFile()
     ) {
-        throw new Error('Arsip ZIP bukan file biasa.');
+        throw new Error('ZIP archive must be a regular file.');
     }
 
-    // Python standard library digunakan untuk ekstrak ZIP.
-    // Tidak membutuhkan package npm tambahan.
     const pythonScript = [
         'import sys, stat, zipfile',
         'from pathlib import Path',
@@ -607,12 +916,12 @@ function extractZip(id, relativePath, archiveName) {
         'total = 0',
         '',
         'if not zipfile.is_zipfile(archive):',
-        '    raise SystemExit("File ZIP rusak atau format tidak valid.")',
+        '    raise SystemExit("Invalid or corrupted ZIP archive.")',
         '',
         'with zipfile.ZipFile(archive, "r") as zf:',
         '    entries = zf.infolist()',
         '    if len(entries) > 10000:',
-        '        raise SystemExit("Arsip berisi terlalu banyak item.")',
+        '        raise SystemExit("Archive contains too many items.")',
         '',
         '    checked = []',
         '    for item in entries:',
@@ -622,22 +931,22 @@ function extractZip(id, relativePath, archiveName) {
         '        parts = raw.split("/")',
         '',
         '        if not raw or raw.startswith("/") or any(p in ("", ".", "..") for p in parts):',
-        '            raise SystemExit("Arsip berisi path yang tidak aman.")',
+        '            raise SystemExit("Unsafe archive path detected.")',
         '        if ":" in parts[0]:',
-        '            raise SystemExit("Arsip berisi path absolut yang tidak diizinkan.")',
+        '            raise SystemExit("Absolute archive paths are not allowed.")',
         '',
         '        mode = (item.external_attr >> 16) & 0xFFFF',
         '        if stat.S_ISLNK(mode):',
-        '            raise SystemExit("Arsip berisi symbolic link yang tidak diizinkan.")',
+        '            raise SystemExit("Symbolic links are not allowed.")',
         '',
         '        total += item.file_size',
         '        if total > max_total:',
-        '            raise SystemExit("Ukuran hasil ekstrak melebihi 500 MB.")',
+        '            raise SystemExit("Extracted size exceeds 500 MB.")',
         '',
         '        target = destination.joinpath(*parts)',
         '        resolved = target.resolve()',
         '        if resolved != destination and destination not in resolved.parents:',
-        '            raise SystemExit("Path ekstrak keluar dari folder server.")',
+        '            raise SystemExit("Archive path escapes destination.")',
         '',
         '        checked.append((item, target, is_dir))',
         '',
@@ -649,7 +958,7 @@ function extractZip(id, relativePath, archiveName) {
         '        target.parent.mkdir(parents=True, exist_ok=True)',
         '        parent = target.parent.resolve()',
         '        if parent != destination and destination not in parent.parents:',
-        '            raise SystemExit("Direktori ekstrak tidak aman.")',
+        '            raise SystemExit("Unsafe extraction directory.")',
         '',
         '        with zf.open(item, "r") as source, open(target, "xb") as output:',
         '            while True:',
@@ -671,7 +980,6 @@ function extractZip(id, relativePath, archiveName) {
         }
     );
 
-    // Fallback untuk sistem yang memakai nama python3.
     if (result.error && result.error.code === 'ENOENT') {
         result = spawnSync(
             'python3',
@@ -686,7 +994,7 @@ function extractZip(id, relativePath, archiveName) {
 
     if (result.error) {
         throw new Error(
-            'Python tidak tersedia untuk ekstrak ZIP. Install dengan: pkg install python'
+            'Python is not installed. Run: pkg install python'
         );
     }
 
@@ -695,14 +1003,14 @@ function extractZip(id, relativePath, archiveName) {
             (
                 result.stderr ||
                 result.stdout ||
-                'Ekstrak ZIP gagal.'
+                'ZIP extraction failed.'
             ).trim().slice(0, 1000)
         );
     }
 
     return {
         success: true,
-        message: 'ZIP "' + name + '" berhasil diekstrak.',
+        message: `ZIP "${name}" extracted successfully.`,
         output: (result.stdout || '').trim()
     };
 }
@@ -717,22 +1025,16 @@ function handleFileAction(id, body) {
 
     const base = getSafePath(id, '');
 
-    // EXTRACT ZIP
     if (action === 'extract') {
-        return extractZip(
-            id,
-            relativePath,
-            body.name
-        );
+        return extractZip(id, relativePath, body.name);
     }
 
-    // CREATE FILE
     if (action === 'create') {
         const name = validateItemName(body.name);
         const directory = getSafePath(id, relativePath);
 
         if (!fs.statSync(directory).isDirectory()) {
-            throw new Error('Direktori tujuan tidak valid.');
+            throw new Error('Destination is not a directory.');
         }
 
         const target = getSafePath(
@@ -741,24 +1043,23 @@ function handleFileAction(id, body) {
         );
 
         if (fs.existsSync(target)) {
-            throw new Error('File sudah ada.');
+            throw new Error('File already exists.');
         }
 
         fs.writeFileSync(target, '', { flag: 'wx' });
 
         return {
             success: true,
-            message: 'File berhasil dibuat.'
+            message: 'File created successfully.'
         };
     }
 
-    // CREATE DIRECTORY
     if (action === 'mkdir') {
         const name = validateItemName(body.name);
         const directory = getSafePath(id, relativePath);
 
         if (!fs.statSync(directory).isDirectory()) {
-            throw new Error('Direktori tujuan tidak valid.');
+            throw new Error('Destination is not a directory.');
         }
 
         const target = getSafePath(
@@ -767,69 +1068,61 @@ function handleFileAction(id, body) {
         );
 
         if (fs.existsSync(target)) {
-            throw new Error('Folder sudah ada.');
+            throw new Error('Folder already exists.');
         }
 
         fs.mkdirSync(target);
 
         return {
             success: true,
-            message: 'Folder berhasil dibuat.'
+            message: 'Folder created successfully.'
         };
     }
 
-    // SAVE FILE
     if (action === 'save') {
         const target = getSafePath(id, relativePath);
 
         if (!fs.existsSync(target)) {
-            throw new Error('File tidak ditemukan.');
+            throw new Error('File not found.');
         }
 
         const stats = fs.lstatSync(target);
 
         if (stats.isSymbolicLink() || !stats.isFile()) {
-            throw new Error('Target bukan file biasa.');
+            throw new Error('Target is not a regular file.');
         }
 
         if (
             typeof body.content !== 'string' ||
             Buffer.byteLength(body.content, 'utf8') > MAX_FILE
         ) {
-            throw new Error(
-                'Konten file tidak valid atau terlalu besar.'
-            );
+            throw new Error('File content is invalid or too large.');
         }
 
         fs.writeFileSync(target, body.content, 'utf8');
 
         return {
             success: true,
-            message: 'File berhasil disimpan.'
+            message: 'File saved successfully.'
         };
     }
 
-    // RENAME FILE OR DIRECTORY
     if (action === 'rename') {
         const newName = validateItemName(body.name);
         const oldPath = getSafePath(id, relativePath);
 
         if (oldPath === base) {
-            throw new Error(
-                'Tidak dapat mengubah nama direktori utama.'
-            );
+            throw new Error('Cannot rename the server root directory.');
         }
 
         if (!fs.existsSync(oldPath)) {
-            throw new Error(
-                'Item yang akan diubah namanya tidak ditemukan.'
-            );
+            throw new Error('Item to rename was not found.');
         }
 
         const oldStats = fs.lstatSync(oldPath);
 
         if (oldStats.isSymbolicLink()) {
-            throw new Error('Rename symlink tidak diizinkan.');
+            throw new Error('Renaming symbolic links is not allowed.');
         }
 
         const parentRelative = path.posix.dirname(
@@ -842,7 +1135,7 @@ function handleFileAction(id, body) {
         );
 
         if (!fs.statSync(parent).isDirectory()) {
-            throw new Error('Direktori tujuan tidak valid.');
+            throw new Error('Invalid destination directory.');
         }
 
         const newPath = getSafePath(
@@ -854,43 +1147,36 @@ function handleFileAction(id, body) {
         );
 
         if (oldPath === newPath) {
-            throw new Error('Nama file tidak berubah.');
+            throw new Error('Filename has not changed.');
         }
 
         if (fs.existsSync(newPath)) {
-            throw new Error('Nama tujuan sudah digunakan.');
+            throw new Error('Destination name is already in use.');
         }
 
         fs.renameSync(oldPath, newPath);
 
         return {
             success: true,
-            message: 'Nama item berhasil diubah.'
+            message: 'Item renamed successfully.'
         };
     }
 
-    // DELETE FILE OR DIRECTORY
     if (action === 'delete') {
         const target = getSafePath(id, relativePath);
 
         if (target === base) {
-            throw new Error(
-                'Tidak dapat menghapus direktori utama.'
-            );
+            throw new Error('Cannot delete the server root directory.');
         }
 
         if (!fs.existsSync(target)) {
-            throw new Error(
-                'File atau folder tidak ditemukan.'
-            );
+            throw new Error('File or folder not found.');
         }
 
         const stats = fs.lstatSync(target);
 
         if (stats.isSymbolicLink()) {
-            throw new Error(
-                'Penghapusan symlink tidak diizinkan.'
-            );
+            throw new Error('Deleting symbolic links is not allowed.');
         }
 
         fs.rmSync(target, {
@@ -900,11 +1186,11 @@ function handleFileAction(id, body) {
 
         return {
             success: true,
-            message: 'Item berhasil dihapus.'
+            message: 'Item deleted successfully.'
         };
     }
 
-    throw new Error('Aksi File Manager tidak dikenal.');
+    throw new Error('Unknown File Manager action.');
 }
 
 // ==========================================================
@@ -970,7 +1256,7 @@ function getCPUUsage() {
 function getDisk() {
     const result = spawnSync(
         'df',
-        ['-k', os.homedir()],
+        ['-k', HOME_DIR],
         {
             encoding: 'utf8',
             timeout: 5000
@@ -1036,7 +1322,7 @@ function getResources() {
 
 function getLogs(id) {
     if (!safeId(id)) {
-        throw new Error('ID server tidak valid.');
+        throw new Error('Invalid server ID.');
     }
 
     const file = path.join(LOGS_DIR, `${id}.log`);
@@ -1050,25 +1336,25 @@ function sendConsoleInput(id, input) {
     const instance = getInstance(id);
 
     if (!instance || !isRunning(id)) {
-        throw new Error('Server tidak sedang berjalan.');
+        throw new Error('Server is not running.');
     }
 
     if (typeof input !== 'string' || input.length > 4096) {
-        throw new Error('Input Console tidak valid.');
+        throw new Error('Invalid Console input.');
     }
 
     const fifo = instanceFile(id, 'stdin');
 
     if (!fs.existsSync(fifo)) {
         throw new Error(
-            'Console interaktif belum tersedia. Server saat ini menggunakan stdin /dev/null.'
+            'Interactive Console is not available. The server currently uses stdin /dev/null.'
         );
     }
 
     const stats = fs.lstatSync(fifo);
 
     if (!stats.isFIFO()) {
-        throw new Error('Saluran Console tidak valid.');
+        throw new Error('Invalid Console channel.');
     }
 
     const result = spawnSync(
@@ -1088,7 +1374,7 @@ function sendConsoleInput(id, input) {
 
     if (result.status !== 0) {
         throw new Error(
-            result.stderr || 'Gagal mengirim input ke Console.'
+            result.stderr || 'Failed to send Console input.'
         );
     }
 
@@ -1103,7 +1389,7 @@ function getStartup(id) {
     const instance = getInstance(id);
 
     if (!instance) {
-        throw new Error('Server tidak ditemukan.');
+        throw new Error('Server not found.');
     }
 
     return {
@@ -1112,47 +1398,99 @@ function getStartup(id) {
         port: instance.port,
         directory: instance.directory,
         entry: instance.entry,
+        startupCommand: instance.startupCommand,
+        installCommand: instance.installCommand,
+        environment: instance.environment,
         running: isRunning(id)
     };
+}
+
+function validateEnvironment(input) {
+    if (
+        !input ||
+        typeof input !== 'object' ||
+        Array.isArray(input)
+    ) {
+        throw new Error('Environment variables must be an object.');
+    }
+
+    const result = {};
+
+    for (const [key, value] of Object.entries(input)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+            throw new Error(`Invalid environment variable name: ${key}`);
+        }
+
+        if (
+            typeof value !== 'string' &&
+            typeof value !== 'number' &&
+            typeof value !== 'boolean'
+        ) {
+            throw new Error(`Invalid value for environment variable: ${key}`);
+        }
+
+        result[key] = String(value);
+
+        if (result[key].length > 4096) {
+            throw new Error(`Environment variable is too long: ${key}`);
+        }
+    }
+
+    if (Object.keys(result).length > 100) {
+        throw new Error('Maximum 100 environment variables allowed.');
+    }
+
+    return result;
 }
 
 function updateStartup(id, body) {
     const instance = getInstance(id);
 
     if (!instance) {
-        throw new Error('Server tidak ditemukan.');
+        throw new Error('Server not found.');
     }
 
     if (isRunning(id)) {
-        throw new Error(
-            'Hentikan server sebelum mengubah konfigurasi.'
-        );
+        throw new Error('Stop the server before changing configuration.');
     }
 
     const type = body.type || instance.type;
     const port = String(body.port || instance.port);
 
-    const directory = path.resolve(
-        String(body.directory || instance.directory)
+    const directory = validateBrowserDirectory(
+        body.directory || instance.directory
     );
 
     const entry = String(
         body.entry || instance.entry || 'index.js'
     );
 
+    const startupCommand = String(
+        body.startupCommand ?? instance.startupCommand ?? ''
+    ).trim();
+
+    const installCommand = String(
+        body.installCommand ?? instance.installCommand ?? ''
+    ).trim();
+
+    const environment = validateEnvironment(
+        body.environment ?? instance.environment ?? {}
+    );
+
     if (!['python', 'php', 'node'].includes(type)) {
-        throw new Error('Tipe server tidak valid.');
+        throw new Error('Invalid server type.');
     }
 
     if (!validPort(port)) {
-        throw new Error('Port tidak valid.');
+        throw new Error('Invalid port.');
     }
 
-    if (
-        !fs.existsSync(directory) ||
-        !fs.statSync(directory).isDirectory()
-    ) {
-        throw new Error('Direktori tidak ditemukan.');
+    if (startupCommand.length > 4000) {
+        throw new Error('Startup command is too long.');
+    }
+
+    if (installCommand.length > 4000) {
+        throw new Error('Install command is too long.');
     }
 
     if (
@@ -1165,7 +1503,7 @@ function updateStartup(id, body) {
             entry === '..'
         )
     ) {
-        throw new Error('Entry file tidak valid.');
+        throw new Error('Invalid entry file.');
     }
 
     const newId = `${type}-${port}`;
@@ -1174,42 +1512,71 @@ function updateStartup(id, body) {
         newId !== id &&
         fs.existsSync(instanceFile(newId, 'type'))
     ) {
-        throw new Error('ID server baru sudah digunakan.');
+        throw new Error('New server ID is already in use.');
     }
 
     const fields = {
         type,
         port,
         directory,
-        entry
+        entry,
+        startupCommand,
+        installCommand,
+        environment
+    };
+
+    const extensions = [
+        'type',
+        'port',
+        'directory',
+        'entry',
+        'startup-command',
+        'install-command'
+    ];
+
+    const writeConfiguration = targetId => {
+        writeFile(instanceFile(targetId, 'type'), type);
+        writeFile(instanceFile(targetId, 'port'), port);
+        writeFile(instanceFile(targetId, 'directory'), directory);
+        writeFile(instanceFile(targetId, 'entry'), entry);
+        writeFile(instanceFile(targetId, 'startup-command'), startupCommand);
+        writeFile(instanceFile(targetId, 'install-command'), installCommand);
+
+        fs.writeFileSync(
+            instanceFile(targetId, 'environment.json'),
+            JSON.stringify(environment, null, 2),
+            'utf8'
+        );
     };
 
     if (newId !== id) {
-        for (const [key, value] of Object.entries(fields)) {
-            writeFile(instanceFile(newId, key), value);
-        }
+        writeConfiguration(newId);
 
-        for (const extension of [
-            'type',
-            'port',
-            'directory',
-            'entry'
-        ]) {
+        for (const extension of extensions) {
             try {
                 fs.unlinkSync(instanceFile(id, extension));
             } catch {}
         }
+
+        try {
+            fs.unlinkSync(instanceFile(id, 'environment.json'));
+        } catch {}
+
+        try {
+            fs.renameSync(
+                commandsFile(id),
+                commandsFile(newId)
+            );
+        } catch {}
     } else {
-        for (const [key, value] of Object.entries(fields)) {
-            writeFile(instanceFile(id, key), value);
-        }
+        writeConfiguration(id);
     }
 
     return {
         success: true,
         id: newId,
         configuration: fields,
-        message: 'Konfigurasi tersimpan.'
+        message: 'Configuration saved successfully.'
     };
 }
 
@@ -1219,18 +1586,18 @@ function updateStartup(id, body) {
 
 function removeServerFromPanel(id) {
     if (!safeId(id)) {
-        throw new Error('ID server tidak valid.');
+        throw new Error('Invalid server ID.');
     }
 
     const instance = getInstance(id);
 
     if (!instance) {
-        throw new Error('Server tidak ditemukan.');
+        throw new Error('Server not found.');
     }
 
     if (isRunning(id)) {
         throw new Error(
-            'Hentikan server terlebih dahulu sebelum menghapusnya dari panel.'
+            'Stop the server before removing it from the panel.'
         );
     }
 
@@ -1241,7 +1608,10 @@ function removeServerFromPanel(id) {
         'entry',
         'pid',
         'signature',
-        'stdin'
+        'stdin',
+        'startup-command',
+        'install-command',
+        'environment.json'
     ];
 
     for (const extension of extensions) {
@@ -1257,16 +1627,20 @@ function removeServerFromPanel(id) {
             }
         } catch (error) {
             throw new Error(
-                `Gagal menghapus data panel ${extension}: ${error.message}`
+                `Failed to remove panel data ${extension}: ${error.message}`
             );
         }
     }
+
+    try {
+        fs.unlinkSync(commandsFile(id));
+    } catch {}
 
     return {
         success: true,
         id,
         message:
-            `Server ${id} berhasil dihapus dari panel. File server di Termux tetap aman.`
+            `Server ${id} removed from panel. Server files remain untouched.`
     };
 }
 
@@ -1302,8 +1676,31 @@ async function handleAPI(req, res, url) {
         });
     }
 
-    // LOGS
+    // DIRECTORY BROWSER
+    if (req.method === 'GET' && pathname === '/api/directories') {
+        const directory = url.searchParams.get('path') || HOME_DIR;
+
+        return sendJSON(res, 200, {
+            success: true,
+            ...listDirectories(directory)
+        });
+    }
+
+    // CUSTOM COMMAND LIST
     let match = pathname.match(
+        /^\/api\/commands\/([a-zA-Z0-9_-]+)$/
+    );
+
+    if (req.method === 'GET' && match) {
+        return sendJSON(res, 200, {
+            success: true,
+            id: match[1],
+            commands: getCustomCommands(match[1])
+        });
+    }
+
+    // LOGS
+    match = pathname.match(
         /^\/api\/logs\/([a-zA-Z0-9_-]+)$/
     );
 
@@ -1345,17 +1742,17 @@ async function handleAPI(req, res, url) {
         const file = getSafePath(id, relativePath);
 
         if (!fs.existsSync(file)) {
-            throw new Error('File tidak ditemukan.');
+            throw new Error('File not found.');
         }
 
         const stats = fs.lstatSync(file);
 
         if (stats.isSymbolicLink() || !stats.isFile()) {
-            throw new Error('Target bukan file biasa.');
+            throw new Error('Target is not a regular file.');
         }
 
         if (stats.size > MAX_FILE) {
-            throw new Error('File terlalu besar untuk editor.');
+            throw new Error('File is too large for the editor.');
         }
 
         return sendJSON(res, 200, {
@@ -1380,7 +1777,7 @@ async function handleAPI(req, res, url) {
     if (req.method !== 'POST') {
         return sendJSON(res, 404, {
             success: false,
-            message: 'API tidak ditemukan.'
+            message: 'API endpoint not found.'
         });
     }
 
@@ -1391,12 +1788,11 @@ async function handleAPI(req, res, url) {
     ) {
         return sendJSON(res, 403, {
             success: false,
-            message: 'Origin tidak diizinkan.'
+            message: 'Origin not allowed.'
         });
     }
 
     // UPLOAD FILES
-    // Harus diletakkan sebelum parser JSON.
     match = pathname.match(
         /^\/api\/upload\/([a-zA-Z0-9_-]+)$/
     );
@@ -1422,24 +1818,58 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // SAVE CUSTOM COMMANDS
+    match = pathname.match(
+        /^\/api\/commands\/([a-zA-Z0-9_-]+)$/
+    );
+
+    if (match) {
+        const commands = saveCustomCommands(
+            match[1],
+            body.commands
+        );
+
+        return sendJSON(res, 200, {
+            success: true,
+            commands,
+            message: 'Custom commands saved successfully.'
+        });
+    }
+
+    // RUN CUSTOM COMMAND
+    match = pathname.match(
+        /^\/api\/commands\/([a-zA-Z0-9_-]+)\/run$/
+    );
+
+    if (match) {
+        const result = runCustomCommand(
+            match[1],
+            String(body.commandId || '')
+        );
+
+        return sendJSON(
+            res,
+            result.success ? 200 : 400,
+            result
+        );
+    }
+
     // START SERVER
     if (pathname === '/api/start') {
-        // START SERVER YANG SUDAH TERSIMPAN
+        // START EXISTING SERVER
         if (body.id) {
             if (!safeId(body.id)) {
-                throw new Error('ID server tidak valid.');
+                throw new Error('Invalid server ID.');
             }
 
             const instance = getInstance(body.id);
 
             if (!instance) {
-                throw new Error(
-                    'Konfigurasi server tidak ditemukan.'
-                );
+                throw new Error('Server configuration not found.');
             }
 
             if (isRunning(body.id)) {
-                throw new Error('Server sudah berjalan.');
+                throw new Error('Server is already running.');
             }
 
             const result = runHosting('start', [
@@ -1456,28 +1886,22 @@ async function handleAPI(req, res, url) {
             );
         }
 
-        // CREATE AND START SERVER BARU
+        // CREATE AND START NEW SERVER
         const type = body.type;
         const port = String(body.port || '');
 
-        const directory = path.resolve(
-            String(body.directory || '')
-        );
-
         if (!['python', 'php', 'node'].includes(type)) {
-            throw new Error('Jenis server tidak valid.');
+            throw new Error('Invalid server type.');
         }
 
         if (!validPort(port)) {
-            throw new Error('Port tidak valid.');
+            throw new Error('Invalid port.');
         }
 
-        if (
-            !fs.existsSync(directory) ||
-            !fs.statSync(directory).isDirectory()
-        ) {
-            throw new Error('Direktori tidak ditemukan.');
-        }
+        // Automatically create missing directories.
+        const directory = createServerDirectory(
+            body.directory || HOME_DIR
+        );
 
         const entry = String(body.entry || 'index.js');
 
@@ -1491,7 +1915,7 @@ async function handleAPI(req, res, url) {
                 entry === '..'
             )
         ) {
-            throw new Error('Entry point tidak valid.');
+            throw new Error('Invalid entry point.');
         }
 
         const id = `${type}-${port}`;
@@ -1501,12 +1925,12 @@ async function handleAPI(req, res, url) {
 
             if (existing) {
                 throw new Error(
-                    `Server ${id} sudah terdaftar. Gunakan Start untuk menjalankannya kembali.`
+                    `Server ${id} is already registered. Use Start to run it again.`
                 );
             }
 
             throw new Error(
-                `Konfigurasi ID ${id} sudah ada tetapi tidak valid.`
+                `Configuration ID ${id} already exists but is invalid.`
             );
         }
 
@@ -1531,13 +1955,13 @@ async function handleAPI(req, res, url) {
 
     if (match) {
         if (!safeId(body.id)) {
-            throw new Error('ID server tidak valid.');
+            throw new Error('Invalid server ID.');
         }
 
         const instance = getInstance(body.id);
 
         if (!instance) {
-            throw new Error('Server tidak ditemukan.');
+            throw new Error('Server not found.');
         }
 
         const result = runHosting(match[1], [body.id]);
@@ -1552,7 +1976,7 @@ async function handleAPI(req, res, url) {
     // REMOVE SERVER FROM PANEL
     if (pathname === '/api/remove') {
         if (!safeId(body.id)) {
-            throw new Error('ID server tidak valid.');
+            throw new Error('Invalid server ID.');
         }
 
         const result = removeServerFromPanel(body.id);
@@ -1570,7 +1994,7 @@ async function handleAPI(req, res, url) {
 
         return sendJSON(res, 200, {
             success: true,
-            message: 'Input dikirim.'
+            message: 'Input sent.'
         });
     }
 
@@ -1600,7 +2024,7 @@ async function handleAPI(req, res, url) {
 
     return sendJSON(res, 404, {
         success: false,
-        message: 'API tidak ditemukan.'
+        message: 'API endpoint not found.'
     });
 }
 
@@ -1632,7 +2056,7 @@ const server = http.createServer(async (req, res) => {
     } catch {
         return sendJSON(res, 400, {
             success: false,
-            message: 'URL tidak valid.'
+            message: 'Invalid URL.'
         });
     }
 
@@ -1642,7 +2066,7 @@ const server = http.createServer(async (req, res) => {
         } catch (error) {
             sendJSON(res, 400, {
                 success: false,
-                message: error.message || 'Terjadi kesalahan.'
+                message: error.message || 'An error occurred.'
             });
         }
 
