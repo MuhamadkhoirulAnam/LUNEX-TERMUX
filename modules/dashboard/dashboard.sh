@@ -1,3 +1,4 @@
+
 #!/data/data/com.termux/files/usr/bin/bash
 
 # ==========================================================
@@ -20,78 +21,64 @@ dashboard_menu() {
         echo -e "${CYAN}  [05]${RESET} Network Center"
         echo -e "${CYAN}  [06]${RESET} LUNEX Doctor"
         echo -e "${CYAN}  [07]${RESET} Update Center"
+        echo -e "${CYAN}  [08]${RESET} Help"
         echo
-        echo -e "${GRAY}  [09]${RESET} Help"
-        echo -e "${RED}  [00]${RESET} Exit"
+        echo -e "${RED}  [00]${RESET} Exit to CLI"
         echo
 
         read -r -p "lunex@android:~$ " choice
 
-        # Normalize input
         choice="${choice//[[:space:]]/}"
 
         case "$choice" in
 
-            # SYSTEM INFORMATION
             1|01)
                 lunex_dispatch info
                 ui_pause
                 ;;
 
-            # SYSTEM MONITOR
             2|02)
                 lunex_dispatch monitor
                 ui_pause
                 ;;
 
-            # DEVELOPER CENTER
             3|03)
                 lunex_dispatch dev
                 ui_pause
                 ;;
 
-            # PACKAGE CENTER
             4|04)
                 lunex_dispatch packages
                 ui_pause
                 ;;
 
-            # NETWORK CENTER
             5|05)
                 lunex_dispatch network
                 ui_pause
                 ;;
 
-            # LUNEX DOCTOR
             6|06)
                 lunex_dispatch doctor
                 ui_pause
                 ;;
 
-            # UPDATE CENTER
             7|07)
                 lunex_dispatch update
                 ui_pause
                 ;;
 
-            # FONT MANAGER
             8|08)
-                lunex_dispatch font
-                ;;
-
-            # HELP
-            9|09)
                 lunex_help
                 ui_pause
                 ;;
 
-            # EXIT
             0|00)
                 clear
+                echo "LUNEX Terminal CLI"
+                echo "Ketik 'lx help' untuk melihat perintah."
                 return 0
                 ;;
 
-            # INVALID INPUT
             *)
                 ui_error "Pilihan '$choice' tidak tersedia."
                 sleep 1
