@@ -2,7 +2,7 @@
 
 # ==========================================================
 # LUNEX TERMINAL - MAIN EXECUTABLE
-# File: bin/lunex
+# Hybrid TUI + CLI
 # ==========================================================
 
 set -o pipefail
@@ -11,41 +11,41 @@ set -o pipefail
 # ROOT DIRECTORY
 # ----------------------------------------------------------
 
-LUNEX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
+LUNEX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export LUNEX_ROOT
 
 # ----------------------------------------------------------
 # LOAD CORE FILES
 # ----------------------------------------------------------
 
-for file in \
-    "$LUNEX_ROOT/core/config.sh" \
-    "$LUNEX_ROOT/core/ui.sh" \
-    "$LUNEX_ROOT/core/helpers.sh" \
+CORE_FILES=(
+    "$LUNEX_ROOT/core/config.sh"
+    "$LUNEX_ROOT/core/ui.sh"
+    "$LUNEX_ROOT/core/helpers.sh"
     "$LUNEX_ROOT/core/router.sh"
-do
+)
+
+for file in "${CORE_FILES[@]}"; do
     if [[ ! -f "$file" ]]; then
-        echo "LUNEX ERROR: Missing core file: $file"
+        printf 'LUNEX ERROR: Missing core file: %s\n' "$file" >&2
         exit 1
     fi
 
-    source "$file" || {
-        echo "LUNEX ERROR: Failed loading $(basename "$file")"
+    if ! source "$file"; then
+        printf 'LUNEX ERROR: Failed loading %s\n' "$(basename "$file")" >&2
         exit 1
-    }
+    fi
 done
 
 # ----------------------------------------------------------
-# LOAD DEFAULT CONFIGURATION
+# DEFAULT CONFIGURATION
 # ----------------------------------------------------------
 
-if [[ -f "$LUNEX_ROOT/config/default.conf" ]]; then
-    source "$LUNEX_ROOT/config/default.conf"
-fi
+# User configuration is already loaded by core/config.sh.
+# Do not load another configuration file here.
 
 # ----------------------------------------------------------
-# COMMAND EXECUTION
+# CLI MODE
 # ----------------------------------------------------------
 
 if [[ $# -gt 0 ]]; then
@@ -54,7 +54,7 @@ if [[ $# -gt 0 ]]; then
 fi
 
 # ----------------------------------------------------------
-# INTERACTIVE DASHBOARD
+# DASHBOARD MODE
 # ----------------------------------------------------------
 
 if ! open_module dashboard; then
@@ -62,9 +62,9 @@ if ! open_module dashboard; then
     exit 1
 fi
 
-if declare -F dashboard_menu >/dev/null 2>&1; then
-    dashboard_menu
-else
+if ! declare -F dashboard_menu >/dev/null 2>&1; then
     echo "LUNEX ERROR: dashboard_menu function not found."
     exit 1
 fi
+
+dashboard_menu
