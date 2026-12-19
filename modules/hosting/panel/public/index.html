@@ -354,6 +354,8 @@
                     <option value="node">Node.js</option>
                     <option value="python">Python</option>
                     <option value="php">PHP</option>
+                    <option value="samp">SA-MP</option>
+                    <option value="omp">open.mp</option>
                 </select>
 
                 <label for="server-port">Port</label>
@@ -383,6 +385,17 @@
                 <div id="entry-field">
                     <label for="server-entry">Entry Point</label>
                     <input id="server-entry" value="index.js">
+                </div>
+
+                <label for="server-startup-command">Startup Command</label>
+                <textarea
+                    id="server-startup-command"
+                    rows="3"
+                    placeholder="Example: ./server-binary"
+                ></textarea>
+                <small class="field-description">
+                    Required for SA-MP and open.mp. Use a compatible server executable.
+                </small>
                 </div>
 
                 <button

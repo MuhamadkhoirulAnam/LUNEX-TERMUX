@@ -291,6 +291,7 @@ async function createServer() {
     const port = $('server-port').value.trim();
     const directory = $('server-directory').value.trim();
     const entry = $('server-entry').value.trim();
+    const startupCommand = $('server-startup-command').value.trim();
 
     if (!port || !directory) {
         notify('Port and directory are required.');
@@ -313,6 +314,11 @@ async function createServer() {
         return;
     }
 
+    if (['samp', 'omp'].includes(type) && !startupCommand) {
+        notify('Startup Command is required for SA-MP/open.mp.');
+        return;
+    }
+
     const button = document.querySelector(
         '#create-panel .primary-btn'
     );
@@ -326,7 +332,8 @@ async function createServer() {
                 type,
                 port: portNumber,
                 directory,
-                entry
+                entry,
+                startupCommand
             })
         });
 

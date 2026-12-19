@@ -97,7 +97,7 @@ function getInstance(id) {
         !directory ||
         !type ||
         !port ||
-        !['python', 'php', 'node'].includes(type) ||
+        !['python', 'php', 'node', 'samp', 'omp'].includes(type) ||
         !validPort(port) ||
         !fs.existsSync(directory) ||
         !fs.statSync(directory).isDirectory()
@@ -222,7 +222,7 @@ function readBody(req) {
 
 function runHosting(action, args = []) {
     const scripts = {
-        start: 'source "$1" || exit 1; hosting_start "$2" "$3" "$4" "$5"',
+        start: 'source "$1" || exit 1; if [ "$#" -ge 6 ]; then hosting_start "$2" "$3" "$4" "$5" "$6"; else hosting_start "$2" "$3" "$4" "$5"; fi',
         stop: 'source "$1" || exit 1; hosting_stop "$2"',
         restart: 'source "$1" || exit 1; hosting_restart "$2"'
     };
@@ -1556,7 +1556,7 @@ function updateStartup(id, body) {
         body.environment ?? instance.environment ?? {}
     );
 
-    if (!['python', 'php', 'node'].includes(type)) {
+    if (!['python', 'php', 'node', 'samp', 'omp'].includes(type)) {
         throw new Error('Invalid server type.');
     }
 
@@ -1566,6 +1566,10 @@ function updateStartup(id, body) {
 
     if (startupCommand.length > 4000) {
         throw new Error('Startup command is too long.');
+    }
+
+    if (['samp', 'omp'].includes(type) && !startupCommand) {
+        throw new Error('Startup Command is required for SA-MP/open.mp.');
     }
 
     if (installCommand.length > 4000) {
@@ -1984,7 +1988,7 @@ async function handleAPI(req, res, url) {
         const type = body.type;
         const port = String(body.port || '');
 
-        if (!['python', 'php', 'node'].includes(type)) {
+        if (!['python', 'php', 'node', 'samp', 'omp'].includes(type)) {
             throw new Error('Invalid server type.');
         }
 
@@ -1997,6 +2001,15 @@ async function handleAPI(req, res, url) {
         );
 
         const entry = String(body.entry || 'index.js');
+        const startupCommand = String(body.startupCommand || '').trim();
+
+        if (startupCommand.length > 4000) {
+            throw new Error('Startup command is too long.');
+        }
+
+        if (['samp', 'omp'].includes(type) && !startupCommand) {
+            throw new Error('Startup Command is required for SA-MP/open.mp.');
+        }
 
         if (
             type === 'node' &&
@@ -2031,7 +2044,8 @@ async function handleAPI(req, res, url) {
             type,
             port,
             directory,
-            entry
+            entry,
+            startupCommand
         ]);
 
         return sendJSON(
