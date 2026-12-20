@@ -333,7 +333,7 @@ hosting_start() {
     fi
 
     case "$type" in
-        python|php|node|samp|omp) ;;
+        python|php|node) ;;
         *)
             hosting_error "Tipe server tidak dikenal: $type"
             return 1
@@ -403,15 +403,6 @@ hosting_start() {
             signature="$entry"
             ;;
 
-        samp|omp)
-            if [[ -z "$startup_command" ]]; then
-                hosting_error "Startup Command wajib diisi untuk SA-MP/open.mp."
-                return 1
-            fi
-
-            server_command=()
-            signature="$startup_command"
-            ;;
     esac
 
     if hosting_is_running "$id"; then
@@ -500,13 +491,8 @@ hosting_start() {
         echo "  Startup   : Custom Command"
     fi
 
-    if [[ "$type" == "samp" || "$type" == "omp" ]]; then
-        echo "  Game Port : $port/UDP"
-        echo "  Connect   : SERVER-IP:$port"
-    else
-        echo "  Local URL : http://127.0.0.1:$port"
-        echo "  Network   : http://IP-ANDROID:$port"
-    fi
+    echo "  Local URL : http://127.0.0.1:$port"
+    echo "  Network   : http://IP-ANDROID:$port"
 
     echo "  Log       : $log_file"
     echo

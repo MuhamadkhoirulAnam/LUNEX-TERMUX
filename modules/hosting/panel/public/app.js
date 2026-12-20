@@ -314,11 +314,6 @@ async function createServer() {
         return;
     }
 
-    if (['samp', 'omp'].includes(type) && !startupCommand) {
-        notify('Startup Command is required for SA-MP/open.mp.');
-        return;
-    }
-
     const button = document.querySelector(
         '#create-panel .primary-btn'
     );

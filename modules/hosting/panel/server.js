@@ -97,7 +97,7 @@ function getInstance(id) {
         !directory ||
         !type ||
         !port ||
-        !['python', 'php', 'node', 'samp', 'omp'].includes(type) ||
+        !['python', 'php', 'node'].includes(type) ||
         !validPort(port) ||
         !fs.existsSync(directory) ||
         !fs.statSync(directory).isDirectory()
@@ -1556,7 +1556,7 @@ function updateStartup(id, body) {
         body.environment ?? instance.environment ?? {}
     );
 
-    if (!['python', 'php', 'node', 'samp', 'omp'].includes(type)) {
+    if (!['python', 'php', 'node'].includes(type)) {
         throw new Error('Invalid server type.');
     }
 
@@ -1568,11 +1568,7 @@ function updateStartup(id, body) {
         throw new Error('Startup command is too long.');
     }
 
-    if (['samp', 'omp'].includes(type) && !startupCommand) {
-        throw new Error('Startup Command is required for SA-MP/open.mp.');
-    }
-
-    if (installCommand.length > 4000) {
+        if (installCommand.length > 4000) {
         throw new Error('Install command is too long.');
     }
 
@@ -1988,7 +1984,7 @@ async function handleAPI(req, res, url) {
         const type = body.type;
         const port = String(body.port || '');
 
-        if (!['python', 'php', 'node', 'samp', 'omp'].includes(type)) {
+        if (!['python', 'php', 'node'].includes(type)) {
             throw new Error('Invalid server type.');
         }
 
@@ -2007,9 +2003,6 @@ async function handleAPI(req, res, url) {
             throw new Error('Startup command is too long.');
         }
 
-        if (['samp', 'omp'].includes(type) && !startupCommand) {
-            throw new Error('Startup Command is required for SA-MP/open.mp.');
-        }
 
         if (
             type === 'node' &&
