@@ -107,6 +107,7 @@ function getInstance(id) {
 
     return {
         id,
+        name: readFile(instanceFile(id, 'name')) || id,
         pid: readFile(instanceFile(id, 'pid')),
         signature: readFile(instanceFile(id, 'signature')),
         type,
@@ -1604,9 +1605,12 @@ function updateStartup(id, body) {
         environment
     };
 
+    const serverName = readFile(instanceFile(id, 'name')) || id;
+
     const extensions = [
         'type',
         'port',
+        'name',
         'directory',
         'entry',
         'startup-command',
@@ -1616,6 +1620,7 @@ function updateStartup(id, body) {
     const writeConfiguration = targetId => {
         writeFile(instanceFile(targetId, 'type'), type);
         writeFile(instanceFile(targetId, 'port'), port);
+        writeFile(instanceFile(targetId, 'name'), serverName);
         writeFile(instanceFile(targetId, 'directory'), directory);
         writeFile(instanceFile(targetId, 'entry'), entry);
         writeFile(instanceFile(targetId, 'startup-command'), startupCommand);
@@ -1983,6 +1988,7 @@ async function handleAPI(req, res, url) {
         // CREATE AND START NEW SERVER
         const type = body.type;
         const port = String(body.port || '');
+        const serverName = String(body.name || '').trim();
 
         if (!['python', 'php', 'node'].includes(type)) {
             throw new Error('Invalid server type.');
@@ -1990,6 +1996,10 @@ async function handleAPI(req, res, url) {
 
         if (!validPort(port)) {
             throw new Error('Invalid port.');
+        }
+
+        if (!serverName || serverName.length > 60) {
+            throw new Error('Server name is required (maximum 60 characters).');
         }
 
         const directory = createServerDirectory(
@@ -2040,6 +2050,10 @@ async function handleAPI(req, res, url) {
             entry,
             startupCommand
         ]);
+
+        if (result.success) {
+            writeFile(instanceFile(id, 'name'), serverName);
+        }
 
         return sendJSON(
             res,

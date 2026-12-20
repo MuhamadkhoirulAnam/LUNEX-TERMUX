@@ -113,11 +113,12 @@ function setButtonLoading(button, state, label = 'Processing...') {
 function serverCard(server) {
     const running = server.status === 'running';
     const id = escapeHTML(server.id);
+    const name = escapeHTML(server.name || server.id);
 
     return `
         <article class="server-card">
             <div class="server-top">
-                <div class="server-name">${id}</div>
+                <div class="server-name">${name}</div>
 
                 <span class="status ${running ? 'running' : 'stopped'}">
                     ${running ? 'RUNNING' : 'STOPPED'}
@@ -288,10 +289,21 @@ function updateEntryField() {
 
 async function createServer() {
     const type = $('server-type').value;
+    const name = $('server-name').value.trim();
     const port = $('server-port').value.trim();
     const directory = $('server-directory').value.trim();
     const entry = $('server-entry').value.trim();
     const startupCommand = $('server-startup-command').value.trim();
+
+    if (!name) {
+        notify('Server name is required.');
+        return;
+    }
+
+    if (name.length > 60) {
+        notify('Server name must be 60 characters or less.');
+        return;
+    }
 
     if (!port || !directory) {
         notify('Port and directory are required.');
@@ -325,6 +337,7 @@ async function createServer() {
             method: 'POST',
             body: JSON.stringify({
                 type,
+                name,
                 port: portNumber,
                 directory,
                 entry,
@@ -559,8 +572,7 @@ function renderFileServerOptions() {
     select.innerHTML = servers.length
         ? servers.map(server => `
             <option value="${escapeHTML(server.id)}">
-                ${escapeHTML(server.id)}
-                (${escapeHTML(server.status)})
+                ${escapeHTML(server.name || server.id)} · ${escapeHTML(server.id)} (${escapeHTML(server.status)})
             </option>
         `).join('')
         : '<option value="">No servers available</option>';
@@ -1205,7 +1217,7 @@ function renderCommandServerOptions() {
     select.innerHTML = servers.length
         ? servers.map(server => `
             <option value="${escapeHTML(server.id)}">
-                ${escapeHTML(server.id)}
+                ${escapeHTML(server.name || server.id)} · ${escapeHTML(server.id)}
             </option>
         `).join('')
         : '<option value="">No servers available</option>';
@@ -1220,33 +1232,13 @@ function renderCommandServerOptions() {
 function updateCommandServerInfo() {
     const id = $('command-server')?.value;
     const info = $('command-server-info');
+    const server = servers.find(item => item.id === id);
 
     if (info) {
-        info.textContent = id
-            ? `Managing commands for: ${id}`
+        info.textContent = server
+            ? `Managing commands for: ${server.name || server.id} (${server.id})`
             : 'No server selected';
     }
-}
-
-function renderCommandServerOptions() {
-    const select = $('command-server');
-    if (!select) return;
-
-    const previous = select.value;
-
-    select.innerHTML = servers.length
-        ? servers.map(server => `
-            <option value="${escapeHTML(server.id)}">
-                ${escapeHTML(server.id)}
-            </option>
-        `).join('')
-        : '<option value="">No servers available</option>';
-
-    if (servers.some(server => server.id === previous)) {
-        select.value = previous;
-    }
-
-    updateCommandServerInfo();
 }
 
 async function commandLoad() {
@@ -1576,7 +1568,7 @@ function renderStartupServerOptions() {
     select.innerHTML = servers.length
         ? servers.map(server => `
             <option value="${escapeHTML(server.id)}">
-                ${escapeHTML(server.id)}
+                ${escapeHTML(server.name || server.id)} · ${escapeHTML(server.id)}
             </option>
         `).join('')
         : '<option value="">No servers available</option>';
