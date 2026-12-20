@@ -238,37 +238,77 @@ create_launcher "lunex"
 create_launcher "lx"
 
 # ======================================================
+# ======================================================
 # INSTALLATION COMPLETE
 # ======================================================
 
 INSTALL_OK=1
 
-echo
-echo "======================================"
-echo " LUNEX TERMINAL INSTALLED SUCCESSFULLY"
-echo "======================================"
-echo
-echo "Version : $VERSION"
-echo "Location: $APP_DIR"
-echo
-echo "Commands:"
-echo "  lunex"
-echo "  lx"
-echo
-echo "Examples:"
-echo "  lx"
-echo "  lx dashboard"
-echo "  lx hosting"
-echo "  lx hosting start"
-echo "  lx monitor"
-echo "  lx update"
-echo "  lx help"
-echo
-
-if [[ -n "$BACKUP_DIR" && -d "$BACKUP_DIR" ]]; then
-    echo "Previous installation backup:"
-    echo "$BACKUP_DIR"
-    echo
+# Terminal colors
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    C_BLUE=$'\033[38;5;75m'
+    C_CYAN=$'\033[38;5;117m'
+    C_GREEN=$'\033[38;5;78m'
+    C_WHITE=$'\033[1;37m'
+    C_GRAY=$'\033[38;5;245m'
+    C_RESET=$'\033[0m'
+else
+    C_BLUE=""
+    C_CYAN=""
+    C_GREEN=""
+    C_WHITE=""
+    C_GRAY=""
+    C_RESET=""
 fi
 
-echo "Installation completed."
+echo
+printf '%s╭──────────────────────────────────────────────╮%s\n' "$C_BLUE" "$C_RESET"
+printf '%s│%s              %sLUNEX TERMINAL%s                 %s│%s\n' "$C_BLUE" "$C_RESET" "$C_WHITE" "$C_RESET" "$C_BLUE" "$C_RESET"
+printf '%s│%s           %sINSTALLATION REPORT%s              %s│%s\n' "$C_BLUE" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_BLUE" "$C_RESET"
+printf '%s╰──────────────────────────────────────────────╯%s\n' "$C_BLUE" "$C_RESET"
+echo
+
+printf '  %s●%s  %sINSTALLATION SUCCESSFUL%s\n' "$C_GREEN" "$C_RESET" "$C_GREEN" "$C_RESET"
+echo
+
+printf '  %sVERSION%s       %s%s%s\n' "$C_GRAY" "$C_RESET" "$C_WHITE" "$VERSION" "$C_RESET"
+printf '  %sPLATFORM%s      Android / Termux\n' "$C_GRAY" "$C_RESET"
+printf '  %sLOCATION%s      %s\n' "$C_GRAY" "$C_RESET" "$APP_DIR"
+echo
+
+printf '  %sAVAILABLE COMMANDS%s\n' "$C_CYAN" "$C_RESET"
+printf '  %s────────────────────────────────────────%s\n' "$C_GRAY" "$C_RESET"
+printf '  %s%-22s%s %s\n' "$C_WHITE" "lunex" "$C_RESET" "Launch LUNEX"
+printf '  %s%-22s%s %s\n' "$C_WHITE" "lx" "$C_RESET" "Short command"
+echo
+
+printf '  %sQUICK EXAMPLES%s\n' "$C_CYAN" "$C_RESET"
+printf '  %s────────────────────────────────────────%s\n' "$C_GRAY" "$C_RESET"
+
+for command_example in \
+    "lx" \
+    "lx dashboard" \
+    "lx hosting" \
+    "lx hosting start" \
+    "lx monitor" \
+    "lx update" \
+    "lx help"
+do
+    printf '  %s›%s %s\n' "$C_BLUE" "$C_RESET" "$command_example"
+done
+
+if [[ -n "$BACKUP_DIR" && -d "$BACKUP_DIR" ]]; then
+    echo
+    printf '  %sBACKUP INFORMATION%s\n' "$C_CYAN" "$C_RESET"
+    printf '  %s────────────────────────────────────────%s\n' "$C_GRAY" "$C_RESET"
+    printf '  %sPrevious installation backup:%s\n' "$C_GRAY" "$C_RESET"
+    printf '  %s\n' "$BACKUP_DIR"
+fi
+
+echo
+printf '%s╭──────────────────────────────────────────────╮%s\n' "$C_GREEN" "$C_RESET"
+printf '%s│%s       %sLUNEX IS READY TO USE%s                 %s│%s\n' "$C_GREEN" "$C_RESET" "$C_WHITE" "$C_RESET" "$C_GREEN" "$C_RESET"
+printf '%s╰──────────────────────────────────────────────╯%s\n' "$C_GREEN" "$C_RESET"
+echo
+printf '  %sRun:%s %slunex%s  or  %slx%s\n' "$C_GRAY" "$C_RESET" "$C_GREEN" "$C_RESET" "$C_GREEN" "$C_RESET"
+echo

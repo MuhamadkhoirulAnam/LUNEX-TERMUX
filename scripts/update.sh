@@ -86,12 +86,47 @@ echo
 
 bash "$TMP" || error "Update gagal. Periksa pesan installer di atas."
 
+# ======================================================
+# UPDATE COMPLETED
+# ======================================================
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    C_BLUE=$'\033[38;5;75m'
+    C_CYAN=$'\033[38;5;117m'
+    C_GREEN=$'\033[38;5;78m'
+    C_WHITE=$'\033[1;37m'
+    C_GRAY=$'\033[38;5;245m'
+    C_RESET=$'\033[0m'
+else
+    C_BLUE=""
+    C_CYAN=""
+    C_GREEN=""
+    C_WHITE=""
+    C_GRAY=""
+    C_RESET=""
+fi
+
 echo
-echo "======================================"
-echo "       LUNEX UPDATE COMPLETED"
-echo "======================================"
+printf '%s╭──────────────────────────────────────────────╮%s\n' "$C_BLUE" "$C_RESET"
+printf '%s│%s              %sLUNEX TERMINAL%s                 %s│%s\n' "$C_BLUE" "$C_RESET" "$C_WHITE" "$C_RESET" "$C_BLUE" "$C_RESET"
+printf '%s│%s                %sUPDATE REPORT%s                 %s│%s\n' "$C_BLUE" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_BLUE" "$C_RESET"
+printf '%s╰──────────────────────────────────────────────╯%s\n' "$C_BLUE" "$C_RESET"
 echo
-echo "Run LUNEX:"
-echo "  lunex"
-echo "  lx"
+
+printf '  %s●%s  %sUPDATE COMPLETED SUCCESSFULLY%s\n' "$C_GREEN" "$C_RESET" "$C_GREEN" "$C_RESET"
+echo
+
+printf '  %sAPPLICATION%s   LUNEX TERMINAL\n' "$C_GRAY" "$C_RESET"
+printf '  %sSTATUS%s        %sUp to date%s\n' "$C_GRAY" "$C_RESET" "$C_GREEN" "$C_RESET"
+echo
+
+printf '  %sLAUNCH COMMANDS%s\n' "$C_CYAN" "$C_RESET"
+printf '  %s────────────────────────────────────────%s\n' "$C_GRAY" "$C_RESET"
+printf '  %s›%s lunex\n' "$C_BLUE" "$C_RESET"
+printf '  %s›%s lx\n' "$C_BLUE" "$C_RESET"
+echo
+
+printf '%s╭──────────────────────────────────────────────╮%s\n' "$C_GREEN" "$C_RESET"
+printf '%s│%s          %sYOUR ENVIRONMENT IS READY%s            %s│%s\n' "$C_GREEN" "$C_RESET" "$C_WHITE" "$C_RESET" "$C_GREEN" "$C_RESET"
+printf '%s╰──────────────────────────────────────────────╯%s\n' "$C_GREEN" "$C_RESET"
 echo
