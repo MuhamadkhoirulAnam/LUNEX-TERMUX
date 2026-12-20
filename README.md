@@ -1118,7 +1118,7 @@ https://github.com/MuhamadkhoirulAnam/LUNEX-TERMUX/issues
 
 ## License
 
-This project is licensed under the MIT License.
+LUNEX TERMINAL is licensed under the MIT License.
 
 See the [LICENSE](LICENSE) file for details.
 
