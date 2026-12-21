@@ -13,6 +13,8 @@ Build • Run • Innovate
 [Repository](https://github.com/MuhamadkhoirulAnam/LUNEX-TERMUX)
 :::
 
+![LUNEX-TERMUX](assets/dashboard.png)
+
 ------------------------------------------------------------------------
 
 ## About
