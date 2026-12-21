@@ -41,7 +41,7 @@ doctor_run() {
     echo
     echo "[4] Checking modules..."
 
-    for module in dashboard system developer packages network doctor; do
+    for module in dashboard system developer packages network doctor setup; do
         if [[ -f "$LUNEX_ROOT/modules/$module/$module.sh" ]]; then
             ui_success "$module module"
         else

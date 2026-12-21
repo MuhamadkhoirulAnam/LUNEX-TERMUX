@@ -12,98 +12,106 @@
 lunex_help() {
     clear 2>/dev/null
 
+    local C_RESET C_BOLD C_CYAN C_BLUE C_GREEN C_YELLOW C_DIM C_MAGENTA
+
+    C_RESET='\033[0m'
+    C_BOLD='\033[1m'
+    C_CYAN='\033[38;5;51m'
+    C_BLUE='\033[38;5;75m'
+    C_GREEN='\033[38;5;82m'
+    C_YELLOW='\033[38;5;221m'
+    C_DIM='\033[38;5;245m'
+    C_MAGENTA='\033[38;5;177m'
+
+    if [[ ! -t 1 || -n "${NO_COLOR:-}" ]]; then
+        C_RESET=''
+        C_BOLD=''
+        C_CYAN=''
+        C_BLUE=''
+        C_GREEN=''
+        C_YELLOW=''
+        C_DIM=''
+        C_MAGENTA=''
+    fi
+
     if declare -F ui_banner >/dev/null 2>&1; then
         ui_banner
     fi
 
     if declare -F ui_title >/dev/null 2>&1; then
-        ui_title "LUNEX COMMAND REFERENCE"
+        ui_title "COMMAND REFERENCE"
     else
-        echo "=========================================="
-        echo "       LUNEX COMMAND REFERENCE"
-        echo "=========================================="
+        printf '\n  %bLUNEX COMMAND REFERENCE%b\n' "$C_BOLD" "$C_RESET"
     fi
 
-    cat <<'EOF'
+    printf '\n'
+    printf '  %bMAIN COMMANDS%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx' "$C_RESET" 'Open dashboard'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx dashboard' "$C_RESET" 'Open dashboard'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx help' "$C_RESET" 'Show command reference'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx version' "$C_RESET" 'Show LUNEX version'
 
-  MAIN COMMANDS
+    printf '\n  %bSYSTEM%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx setup' "$C_RESET" 'Install and verify LUNEX dependencies'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx info' "$C_RESET" 'Device information'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx monitor' "$C_RESET" 'System monitor'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx doctor' "$C_RESET" 'System diagnostics'
 
-  lx                         Open dashboard
-  lx dashboard               Open dashboard
-  lx help                    Show command reference
-  lx version                 Show LUNEX version
+    printf '\n  %bDEVELOPMENT%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx dev' "$C_RESET" 'Developer Center'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx packages' "$C_RESET" 'Package Center'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx network' "$C_RESET" 'Network Center'
 
-  SYSTEM
+    printf '\n  %bHOSTING CENTER%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting' "$C_RESET" 'Open Hosting Center'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting help' "$C_RESET" 'Hosting command reference'
 
-  lx info                    Device information
-  lx monitor                 System monitor
-  lx doctor                  System diagnostics
+    printf '\n  %bSERVER MANAGEMENT%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b\n' "$C_GREEN" 'lx hosting start python PORT DIRECTORY' "$C_RESET"
+    printf '  %b%-38s%b\n' "$C_GREEN" 'lx hosting start php PORT DIRECTORY' "$C_RESET"
+    printf '  %b%-38s%b\n' "$C_GREEN" 'lx hosting start node PORT DIRECTORY ENTRY' "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting stop ID' "$C_RESET" 'Stop server'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting restart ID' "$C_RESET" 'Restart server'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting list' "$C_RESET" 'List all servers'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting logs ID' "$C_RESET" 'View server logs'
 
-  DEVELOPMENT
+    printf '\n  %bHOSTING PANEL%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel' "$C_RESET" 'Start and open web panel'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel start' "$C_RESET" 'Start web panel'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel stop' "$C_RESET" 'Stop web panel'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel restart' "$C_RESET" 'Restart web panel'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel logs' "$C_RESET" 'View panel logs'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel open' "$C_RESET" 'Open panel in browser'
 
-  lx dev                     Developer Center
-  lx packages                Package Center
-  lx network                 Network Center
+    printf '\n  %bEXAMPLES%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting start python 8080 <directory>' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting start php 8000 <directory>' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting start node 3000 <directory> <entry-file>' "$C_RESET"
+    printf '\n'
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting list' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting logs <server-id>' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting stop <server-id>' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting restart <server-id>' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting panel' "$C_RESET"
 
-  HOSTING CENTER
+    printf '\n  %bUPDATE%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx update' "$C_RESET" 'Update LUNEX Terminal'
 
-  lx hosting                 Open Hosting Center
-  lx hosting help            Hosting command reference
+    printf '\n  %bCOMMAND RULES%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %bMain command:%b\n' "$C_BOLD" "$C_RESET"
+    printf '  %b lunex%b %b=%b %b lx%b\n' "$C_MAGENTA" "$C_RESET" "$C_DIM" "$C_RESET" "$C_GREEN" "$C_RESET"
+    printf '\n'
+    printf '  %bOnly the main command has a short alias.%b\n' "$C_DIM" "$C_RESET"
+    printf '  %bAll subcommands use their full names.%b\n' "$C_DIM" "$C_RESET"
 
-  SERVER MANAGEMENT
+    printf '\n  %bQUICK EXAMPLES%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting panel' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx monitor' "$C_RESET"
+    printf '  %b%s%b\n' "$C_YELLOW" 'lx update' "$C_RESET"
 
-  lx hosting start python PORT DIRECTORY
-  lx hosting start php PORT DIRECTORY
-  lx hosting start node PORT DIRECTORY ENTRY
-
-  lx hosting stop ID         Stop server
-  lx hosting restart ID      Restart server
-  lx hosting list            List all servers
-  lx hosting logs ID         View server logs
-
-  HOSTING PANEL
-
-  lx hosting panel           Start and open web panel
-  lx hosting panel start     Start web panel
-  lx hosting panel stop      Stop web panel
-  lx hosting panel restart   Restart web panel
-  lx hosting panel logs      View panel logs
-  lx hosting panel open      Open panel in browser
-
-  EXAMPLES
-
-  lx hosting start python 8080 <directory>
-  lx hosting start php 8000 <directory>
-  lx hosting start node 3000 <directory> <entry-file>
-
-  lx hosting list
-  lx hosting logs <server-id>
-  lx hosting stop <server-id>
-  lx hosting restart <server-id>
-
-  lx hosting panel
-  lx hosting panel
-
-  UPDATE
-
-  lx update                  Update LUNEX Terminal
-
-  COMMAND RULES
-
-  Main command:
-  lunex = lx
-
-  Only the main command has a short alias.
-  All subcommands use their full names.
-
-  EXAMPLE:
-
-  lx hosting
-  lx hosting panel
-  lx monitor
-  lx update
-
-EOF
+    printf '\n  %bLUNEX TERMINAL%b %b| Command Reference%b\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '\n'
 }
 
 # ----------------------------------------------------------
@@ -191,6 +199,10 @@ lunex_dispatch() {
 
         network)
             lunex_run_module network network_menu
+            ;;
+
+        setup)
+            lunex_run_module setup setup_run
             ;;
 
         doctor)
