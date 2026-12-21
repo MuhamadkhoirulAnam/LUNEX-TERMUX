@@ -1,7 +1,7 @@
 # 🌙 LUNEX TERMINAL
 
 <p align="center">
-  <img src="assets/banner.png" width="100%" alt="LUNEX TERMINAL Banner">
+  <img src="assets/banner.txt" width="100%" alt="LUNEX TERMINAL Banner">
 </p>
 
 <h3 align="center">A Modular Terminal Environment for Android</h3>
