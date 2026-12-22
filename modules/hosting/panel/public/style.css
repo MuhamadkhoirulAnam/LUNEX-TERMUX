@@ -5026,3 +5026,75 @@ button[onclick="commandClearOutput()"] {
         line-height: 1.4;
     }
 }
+
+/* LUNEX BRAND LOGO */
+.brand-icon {
+    overflow: hidden;
+    flex: 0 0 46px;
+    width: 46px;
+    height: 46px;
+    padding: 0;
+    background: transparent !important;
+    box-shadow: 0 5px 18px rgba(80, 110, 255, .22);
+}
+
+.brand-icon img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: inherit;
+}
+
+/* MOBILE BRAND HEADER */
+.mobile-brand {
+    display: none;
+}
+
+@media (max-width: 700px) {
+    .topbar {
+        align-items: flex-start;
+    }
+
+    .topbar-heading {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 14px;
+    }
+
+    .mobile-brand {
+        display: block;
+    }
+
+    .mobile-brand img {
+        display: block;
+        width: 145px;
+        height: 48px;
+        object-fit: contain;
+        object-position: left center;
+    }
+
+    .topbar-heading h1 {
+        margin: 0;
+        font-size: 24px;
+    }
+}
+
+@media (max-width: 700px) {
+    .mobile-brand {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
+
+    .mobile-brand span {
+        margin-left: 2px;
+        color: #91a5ff;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 3px;
+        line-height: 1.4;
+    }
+}
