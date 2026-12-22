@@ -133,6 +133,9 @@ function serverCard(server) {
             </div>
 
             <div class="server-actions">
+                <button data-action="edit-name" data-id="${id}">
+                    Edit Name
+                </button>
                 ${
                     running
                     ? `
@@ -222,6 +225,46 @@ async function loadData(showError = true) {
 // ==========================================================
 
 async function serverAction(action, id) {
+    if (action === 'edit-name') {
+        const server = servers.find(item => item.id === id);
+
+        if (!server) {
+            notify('Server not found.');
+            return;
+        }
+
+        const enteredName = prompt(
+            'Enter new server name:',
+            server.name || server.id
+        );
+
+        if (enteredName === null) return;
+
+        const name = enteredName.trim();
+
+        if (!name || name.length > 60) {
+            notify('Server name must be 1-60 characters.');
+            return;
+        }
+
+        try {
+            const data = await api(
+                `/api/server-name/${encodeURIComponent(id)}`,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({ name })
+                }
+            );
+
+            await loadData(false);
+            notify(data.message || 'Server name updated.');
+        } catch (error) {
+            notify(error.message);
+        }
+
+        return;
+    }
+
     if (!['start', 'stop', 'restart', 'delete'].includes(action)) {
         notify('Invalid server action.');
         return;
@@ -516,13 +559,34 @@ function switchPage(page) {
         'servers',
         'files',
         'editor',
-        'commands',
-        'startup'
+        'tools',
+        'ai',
+        'ai-runtime'
     ];
 
     if (!pages.includes(page)) return;
 
+    const activeToolTab =
+        document.querySelector('[data-tool-tab].active')?.dataset.toolTab
+        || 'commands';
+
     for (const name of pages) {
+        if (name === 'tools') {
+            const toolsVisible = page === 'tools';
+
+            $('commands-page').hidden =
+                !toolsVisible || activeToolTab !== 'commands';
+
+            $('startup-page').hidden =
+                !toolsVisible || activeToolTab !== 'startup';
+
+            if ($('tools-tabs')) {
+                $('tools-tabs').hidden = !toolsVisible;
+            }
+
+            continue;
+        }
+
         const section = $(`${name}-page`);
 
         if (section) {
@@ -542,19 +606,41 @@ function switchPage(page) {
         servers: 'Servers',
         files: 'File Manager',
         editor: 'Code Editor',
-        commands: 'Custom Commands',
-        startup: 'Startup Configuration'
+        tools: 'Server Tools',
+        ai: 'AI Assistant',
+        'ai-runtime': 'AI Runtime'
     };
 
     if ($('page-title')) {
         $('page-title').textContent = titles[page];
     }
 
-    if (page === 'commands') {
-        commandLoad();
+    if (page === 'tools') {
+        if (activeToolTab === 'commands') {
+            commandLoad();
+        } else {
+            startupLoad();
+        }
     }
+    if (page === 'ai' || page === 'ai-runtime') aiLoad();
+}
 
-    if (page === 'startup') {
+function switchToolTab(tab) {
+    if (!['commands', 'startup'].includes(tab)) return;
+
+    document.querySelectorAll('[data-tool-tab]').forEach(button => {
+        button.classList.toggle(
+            'active',
+            button.dataset.toolTab === tab
+        );
+    });
+
+    $('commands-page').hidden = tab !== 'commands';
+    $('startup-page').hidden = tab !== 'startup';
+
+    if (tab === 'commands') {
+        commandLoad();
+    } else {
         startupLoad();
     }
 }
@@ -624,82 +710,195 @@ function renderBreadcrumb() {
     container.innerHTML = html;
 }
 
+
+function fileIcon(name, type) {
+    if (type === 'directory') return ['folder', 'Folder'];
+    if (type === 'symlink') return ['link', 'Symlink'];
+
+    const ext = name.includes('.')
+        ? name.split('.').pop().toLowerCase()
+        : '';
+
+    const types = {
+        js: ['file-code', 'JavaScript'],
+        mjs: ['file-code', 'JavaScript'],
+        cjs: ['file-code', 'JavaScript'],
+        json: ['file-json', 'JSON'],
+        html: ['file-code', 'HTML'],
+        htm: ['file-code', 'HTML'],
+        css: ['file-code', 'CSS'],
+        scss: ['file-code', 'SCSS'],
+        php: ['file-code', 'PHP'],
+        py: ['file-code', 'Python'],
+        sh: ['terminal', 'Shell'],
+        bash: ['terminal', 'Shell'],
+        pwn: ['file-code', 'Pawn'],
+        inc: ['file-code', 'Include'],
+        sql: ['database', 'SQL'],
+        md: ['file-text', 'Markdown'],
+        txt: ['file-text', 'Text'],
+        log: ['file-text', 'Log'],
+        zip: ['archive', 'ZIP Archive'],
+        rar: ['archive', 'Archive'],
+        '7z': ['archive', 'Archive'],
+        tar: ['archive', 'Archive'],
+        gz: ['archive', 'Archive'],
+        png: ['file-image', 'Image'],
+        jpg: ['file-image', 'Image'],
+        jpeg: ['file-image', 'Image'],
+        webp: ['file-image', 'Image'],
+        svg: ['file-image', 'SVG Image'],
+        mp3: ['file-audio', 'Audio'],
+        wav: ['file-audio', 'Audio'],
+        mp4: ['file-video', 'Video'],
+        pdf: ['file-text', 'PDF'],
+        env: ['shield', 'Environment'],
+        yml: ['file-text', 'YAML'],
+        yaml: ['file-text', 'YAML']
+    };
+
+    return types[ext] || ['file', ext ? ext.toUpperCase() : 'File'];
+}
+
+function filterFiles(query) {
+    const term = String(query || '').trim().toLowerCase();
+
+    document.querySelectorAll('#file-list .file-row').forEach(row => {
+        const name = row.dataset.searchName || '';
+        row.hidden = !name.includes(term);
+    });
+
+    const empty = $('file-search-empty');
+    const visible = Array.from(
+        document.querySelectorAll('#file-list .file-row')
+    ).some(row => !row.hidden);
+
+    if (empty) {
+        empty.hidden = visible || !term;
+    }
+}
+
+
+function fileIconGlyph(icon) {
+    const icons = {
+        folder: '📁',
+        link: '🔗',
+        'file-code': '〈〉',
+        'file-json': '{ }',
+        'file-text': '≡',
+        terminal: '>_',
+        database: '▤',
+        archive: '▣',
+        'file-image': '▧',
+        'file-audio': '♫',
+        'file-video': '▶',
+        shield: '◆',
+        file: '▤'
+    };
+
+    return icons[icon] || '▤';
+}
+
 function renderFiles(files) {
     const container = $('file-list');
     if (!container) return;
 
     if (!files.length) {
         container.innerHTML = `
-            <div class="file-empty">This directory is empty.</div>
+            <div class="file-empty premium-empty">
+                <span class="empty-icon">📂</span>
+                <strong>This directory is empty</strong>
+                <small>Upload files or create a new folder to get started.</small>
+            </div>
         `;
         return;
     }
 
     container.innerHTML = files.map(file => {
         const name = escapeHTML(file.name);
+        const type = escapeHTML(file.type);
         const isDirectory = file.type === 'directory';
         const isSymlink = file.type === 'symlink';
-        const isZip = !isDirectory && !isSymlink &&
-            isZipFile(file.name);
-
-        const icon = isDirectory
-            ? '📁'
-            : isSymlink
-                ? '🔗'
-                : isZip
-                    ? '🗜️'
-                    : '📄';
+        const isZip = !isDirectory && !isSymlink && isZipFile(file.name);
+        const [icon, label] = fileIcon(file.name, file.type);
+        const size = isDirectory ? 'Folder' : formatSize(file.size);
 
         return `
-            <div class="file-row">
-                <button class="file-name"
+            <article class="file-row premium-file-row"
+                data-search-name="${name.toLowerCase()}">
+
+                <button class="file-name premium-file-name"
                     data-file-open="${name}"
-                    data-file-type="${escapeHTML(file.type)}">
-                    <span>${icon}</span>
-                    <span>${name}</span>
+                    data-file-type="${type}">
+
+                    <span class="file-icon-box ${isDirectory ? 'folder-icon' : ''} ${isZip ? 'archive-icon' : ''}">
+                        <span class="file-glyph">${fileIconGlyph(icon)}</span>
+                    </span>
+
+                    <span class="file-name-info">
+                        <strong>${name}</strong>
+                        <small>${label}</small>
+                    </span>
                 </button>
 
-                <span class="file-type">
-                    ${
-                        isDirectory
-                            ? 'Folder'
-                            : isSymlink
-                                ? 'Symlink'
-                                : isZip
-                                    ? 'ZIP Archive'
-                                    : formatSize(file.size)
-                    }
+                <span class="file-type premium-file-size">
+                    ${size}
                 </span>
 
-                <div class="file-row-actions">
+                <div class="file-row-actions premium-file-actions">
                     ${
                         isSymlink
-                            ? '<span>Protected</span>'
+                            ? '<span class="protected-label">Protected</span>'
                             : `
-                                ${
-                                    isZip
-                                        ? `
-                                            <button data-file-extract="${name}">
+                                <button class="file-menu-trigger"
+                                    type="button"
+                                    data-file-menu="${name}"
+                                    aria-label="File actions">
+                                    <span class="file-menu-glyph">⋮</span>
+                                </button>
+
+                                <div class="file-action-menu" hidden>
+                                    ${
+                                        isZip
+                                            ? `<button data-file-extract="${name}">
+                                                <span class="action-glyph">⇩</span>
                                                 Extract
-                                            </button>
-                                        `
-                                        : ''
-                                }
+                                               </button>`
+                                            : ''
+                                    }
 
-                                <button data-file-rename="${name}">
-                                    Rename
-                                </button>
+                                    ${!isDirectory ? `
+                                    <button data-file-download="${name}">
+                                        <span class="action-glyph">↓</span>
+                                        Download
+                                    </button>
+                                    ` : ''}
 
-                                <button class="danger"
-                                    data-file-delete="${name}">
-                                    Delete
-                                </button>
+                                    <button data-file-rename="${name}">
+                                        <span class="action-glyph">✎</span>
+                                        Rename
+                                    </button>
+
+                                    <button class="danger"
+                                        data-file-delete="${name}">
+                                        <span class="action-glyph">⌫</span>
+                                        Delete
+                                    </button>
+                                </div>
                             `
                     }
                 </div>
-            </div>
+            </article>
         `;
-    }).join('');
+    }).join('') + `
+        <div id="file-search-empty" class="file-empty" hidden>
+            No matching files found.
+        </div>
+    `;
+
+    if (window.lucide) {
+        window.lucide.createIcons();
+    }
 }
 
 function formatSize(bytes) {
@@ -950,6 +1149,106 @@ async function extractZip(name) {
 // CODE EDITOR
 // ==========================================================
 
+
+let codeEditorInstance = null;
+
+function ensureCodeEditor() {
+    if (codeEditorInstance) return;
+
+    const textarea = $('code-editor');
+
+    if (!textarea || !window.CodeMirror) {
+        throw new Error('CodeMirror failed to load.');
+    }
+
+    codeEditorInstance = CodeMirror.fromTextArea(textarea, {
+        lineNumbers: true,
+        theme: 'dracula',
+        lineWrapping: false,
+        indentUnit: 4,
+        tabSize: 4,
+        indentWithTabs: false,
+        autofocus: false,
+        viewportMargin: 30
+    });
+
+    codeEditorInstance.on('change', () => {
+        if ($('editor-status')) {
+            $('editor-status').textContent = 'Unsaved changes';
+        }
+    });
+}
+
+async function copyEditorCode() {
+    if (!codeEditorInstance) {
+        notify('No code is open.');
+        return;
+    }
+
+    const code = codeEditorInstance.getValue();
+
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(code);
+        } else {
+            const temp = document.createElement('textarea');
+            temp.value = code;
+            temp.style.position = 'fixed';
+            temp.style.opacity = '0';
+            document.body.appendChild(temp);
+            temp.select();
+
+            const copied = document.execCommand('copy');
+            temp.remove();
+
+            if (!copied) {
+                throw new Error('Clipboard copy failed.');
+            }
+        }
+
+        notify('Code copied!');
+    } catch (error) {
+        notify('Failed to copy code: ' + error.message);
+    }
+}
+
+function editorModeForFile(name, extension) {
+    const modes = {
+        js: 'javascript',
+        mjs: 'javascript',
+        cjs: 'javascript',
+        json: 'application/json',
+        html: 'htmlmixed',
+        htm: 'htmlmixed',
+        css: 'css',
+        scss: 'text/x-scss',
+        php: 'application/x-httpd-php',
+        py: 'python',
+        sh: 'text/x-sh',
+        bash: 'text/x-sh',
+        xml: 'xml',
+        yml: 'yaml',
+        yaml: 'yaml',
+        md: 'markdown',
+        sql: 'text/x-sql',
+        pwn: 'text/x-csrc',
+        inc: 'text/x-csrc',
+        conf: 'text/properties',
+        ini: 'text/properties',
+        env: 'text/properties',
+        cfg: 'text/properties',
+        toml: 'text/properties',
+        txt: 'text/plain',
+        log: 'text/plain'
+    };
+
+    if (name === 'Dockerfile' || name === 'Makefile') {
+        return 'text/x-sh';
+    }
+
+    return modes[extension] || 'text/plain';
+}
+
 async function openFile(name) {
     const file = joinPath(currentPath, name);
 
@@ -982,9 +1281,15 @@ async function openFile(name) {
             extension.toUpperCase() || 'TEXT';
 
         $('editor-status').textContent = 'Loading...';
-        $('code-editor').value = '';
 
         switchPage('editor');
+        ensureCodeEditor();
+        codeEditorInstance.setValue('');
+        codeEditorInstance.setOption(
+            'mode',
+            editorModeForFile(name, extension)
+        );
+        codeEditorInstance.refresh();
 
         const query = new URLSearchParams({ path: file });
 
@@ -993,7 +1298,9 @@ async function openFile(name) {
         );
 
         editingFile = file;
-        $('code-editor').value = data.content ?? '';
+        codeEditorInstance.setValue(data.content ?? '');
+        codeEditorInstance.clearHistory();
+        codeEditorInstance.refresh();
         $('editor-status').textContent = 'Loaded';
 
     } catch (error) {
@@ -1023,7 +1330,9 @@ async function saveFile() {
                 body: JSON.stringify({
                     action: 'save',
                     path: editingFile,
-                    content: $('code-editor').value
+                    content: codeEditorInstance
+                        ? codeEditorInstance.getValue()
+                        : $('code-editor').value
                 })
             }
         );
@@ -1875,10 +2184,56 @@ function bindEvents() {
     });
 
     $('file-list')?.addEventListener('click', event => {
+        const menuButton = event.target.closest('[data-file-menu]');
+
+        if (menuButton) {
+            const row = menuButton.closest('.file-row');
+            const menu = row?.querySelector('.file-action-menu');
+
+            document.querySelectorAll('.file-action-menu').forEach(item => {
+                if (item !== menu) item.hidden = true;
+            });
+
+            if (menu) menu.hidden = !menu.hidden;
+            return;
+        }
+
         const open = event.target.closest('[data-file-open]');
         const rename = event.target.closest('[data-file-rename]');
         const remove = event.target.closest('[data-file-delete]');
         const extract = event.target.closest('[data-file-extract]');
+        const download = event.target.closest('[data-file-download]');
+
+        if (download) {
+            const serverId = $('file-server')?.value;
+
+            if (!serverId) {
+                notify('Please select a server first.');
+                return;
+            }
+
+            const relativePath = joinPath(
+                currentPath,
+                download.dataset.fileDownload
+            );
+
+            const params = new URLSearchParams({
+                path: relativePath
+            });
+
+            const link = document.createElement('a');
+            link.href = `/api/download/${encodeURIComponent(serverId)}?${params.toString()}`;
+            link.download = '';
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            const menu = download.closest('.file-action-menu');
+            if (menu) menu.hidden = true;
+
+            return;
+        }
 
         if (extract) {
             extractZip(extract.dataset.fileExtract);
@@ -1923,11 +2278,7 @@ function bindEvents() {
         if (event.key === 'Enter') fileNameSubmit();
     });
 
-    $('code-editor')?.addEventListener('input', () => {
-        if ($('editor-status')) {
-            $('editor-status').textContent = 'Unsaved changes';
-        }
-    });
+
 
     $('command-script')?.addEventListener('keydown', event => {
         if (
@@ -1941,7 +2292,416 @@ function bindEvents() {
     bindDirectoryEvents();
 }
 
+
 // ==========================================================
+// LIVE RESOURCE MONITOR
+// ==========================================================
+
+let resourceTimer = null;
+let previousNetwork = null;
+let resourceHistory = [];
+let resourceBusy = false;
+
+function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '--';
+    if (bytes < 1024) return `${bytes.toFixed(0)} B`;
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let value = bytes / 1024;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit++;
+    }
+    return `${value.toFixed(1)} ${units[unit]}`;
+}
+
+function formatDuration(seconds) {
+    if (!Number.isFinite(seconds)) return '--';
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return `${days}d ${hours}h ${minutes}m`;
+}
+
+function setResourceBar(id, value) {
+    const bar = $(id);
+    if (!bar) return;
+    const safe = Math.max(0, Math.min(100, Number(value) || 0));
+    bar.style.width = `${safe}%`;
+}
+
+function drawResourceChart() {
+    const canvas = $('resource-chart');
+    if (!canvas) return;
+
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width) return;
+
+    const ratio = window.devicePixelRatio || 1;
+    const width = rect.width;
+    const height = 150;
+
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.scale(ratio, ratio);
+    ctx.clearRect(0, 0, width, height);
+
+    const left = 30;
+    const right = width - 8;
+    const top = 10;
+    const bottom = height - 22;
+    const graphHeight = bottom - top;
+
+    ctx.font = '10px sans-serif';
+    ctx.fillStyle = '#8993a5';
+    ctx.strokeStyle = 'rgba(140,150,170,.16)';
+    ctx.lineWidth = 1;
+
+    [0, 25, 50, 75, 100].forEach(value => {
+        const y = bottom - graphHeight * value / 100;
+        ctx.beginPath();
+        ctx.moveTo(left, y);
+        ctx.lineTo(right, y);
+        ctx.stroke();
+        ctx.fillText(String(value), 4, y + 3);
+    });
+
+    const drawLine = (key, color) => {
+        if (resourceHistory.length < 2) return;
+        ctx.beginPath();
+
+        resourceHistory.forEach((point, index) => {
+            const x = left + (right - left) * index / 59;
+            const y = bottom - graphHeight * Math.max(0, Math.min(100, point[key])) / 100;
+            if (index === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        });
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.stroke();
+    };
+
+    drawLine('cpu', '#42d6a4');
+    drawLine('memory', '#8b83ff');
+}
+
+async function loadResources() {
+    if (resourceBusy) return;
+    if ($('dashboard-page')?.hidden) return;
+
+    resourceBusy = true;
+
+    try {
+        const response = await api('/api/resources');
+        const r = response.resources || {};
+        const cpu = Number(r.cpu?.usage);
+        const memory = r.memory || {};
+        const disk = r.disk;
+        const memoryUsage = Number(memory.usage);
+
+        if (Number.isFinite(cpu)) {
+            $('resource-cpu').textContent = `${cpu.toFixed(1)}%`;
+            $('resource-cpu-detail').textContent =
+                `LUNEX process · ${r.cpu.cores || 0} device cores · ${r.cpu.model || 'Unknown CPU'}`;
+            setResourceBar('resource-cpu-bar', cpu);
+        }
+
+        if (Number.isFinite(memoryUsage)) {
+            $('resource-memory').textContent = `${memoryUsage.toFixed(1)}%`;
+            $('resource-memory-detail').textContent =
+                `${formatBytes(memory.used)} used / ${formatBytes(memory.total)}`;
+            setResourceBar('resource-memory-bar', memoryUsage);
+        }
+
+        if (disk && Number.isFinite(Number(disk.usage))) {
+            $('resource-disk').textContent = `${Number(disk.usage).toFixed(1)}%`;
+            $('resource-disk-detail').textContent =
+                `${formatBytes(disk.used)} used / ${formatBytes(disk.total)}`;
+            setResourceBar('resource-disk-bar', disk.usage);
+        } else {
+            $('resource-disk').textContent = 'N/A';
+            $('resource-disk-detail').textContent = 'Storage data unavailable';
+        }
+
+        const network = r.network;
+        if (network?.available &&
+            Number.isFinite(Number(network.rxBytes)) &&
+            Number.isFinite(Number(network.txBytes))) {
+
+            const current = {
+                rx: Number(network.rxBytes),
+                tx: Number(network.txBytes),
+                time: Date.now()
+            };
+
+            if (previousNetwork) {
+                const seconds = Math.max(0.1, (current.time - previousNetwork.time) / 1000);
+                const down = Math.max(0, current.rx - previousNetwork.rx) / seconds;
+                const up = Math.max(0, current.tx - previousNetwork.tx) / seconds;
+
+                $('resource-download').textContent = `${formatBytes(down)}/s`;
+                $('resource-upload').textContent = `${formatBytes(up)}/s`;
+                $('resource-network').textContent = 'Connected';
+                $('resource-network-detail').textContent = 'Live interface traffic';
+            } else {
+                $('resource-download').textContent = 'Measuring...';
+                $('resource-upload').textContent = 'Measuring...';
+                $('resource-network').textContent = 'Online';
+                $('resource-network-detail').textContent = 'Collecting first sample';
+            }
+
+            previousNetwork = current;
+        } else {
+            previousNetwork = null;
+            $('resource-network').textContent = 'N/A';
+            $('resource-download').textContent = '--';
+            $('resource-upload').textContent = '--';
+            $('resource-network-detail').textContent =
+                'Network counters blocked by Android';
+        }
+
+        if (Number.isFinite(cpu) && Number.isFinite(memoryUsage)) {
+            resourceHistory.push({ cpu, memory: memoryUsage });
+            if (resourceHistory.length > 60) resourceHistory.shift();
+            drawResourceChart();
+        }
+
+        $('resource-uptime').textContent = `Uptime: ${formatDuration(Number(r.uptime))}`;
+        $('resource-updated').textContent =
+            `Updated ${new Date().toLocaleTimeString()}`;
+
+    } catch (error) {
+        $('resource-updated').textContent = 'Monitoring temporarily unavailable';
+    } finally {
+        resourceBusy = false;
+    }
+}
+
+function startResourceMonitor() {
+    clearInterval(resourceTimer);
+    loadResources();
+    resourceTimer = setInterval(loadResources, 2000);
+}
+
+window.addEventListener('resize', drawResourceChart);
+
+// ==========================================================
+
+// ==========================================================
+// LUNEX AI ASSISTANT
+// ==========================================================
+
+let aiMessages = [];
+let aiBusy = false;
+
+function aiSetStatus(message, state = '') {
+    const el = $('ai-status');
+    if (!el) return;
+    el.textContent = message;
+    el.dataset.state = state;
+}
+
+let aiThinking = false;
+
+function aiRenderMessages() {
+    const container = $('ai-messages');
+    if (!container) return;
+
+    container.replaceChildren();
+
+    if (!aiMessages.length) {
+        const welcome = document.createElement('div');
+        welcome.className = 'ai-welcome';
+
+        const heading = document.createElement('h3');
+        heading.textContent = 'Welcome to LUNEX AI';
+
+        const paragraph = document.createElement('p');
+        paragraph.textContent = 'Configure your AI provider to start a conversation.';
+
+        welcome.append(heading, paragraph);
+        container.appendChild(welcome);
+        return;
+    }
+
+    for (const message of aiMessages) {
+        const item = document.createElement('div');
+        item.className = `ai-message ${message.role === 'user' ? 'user' : 'assistant'}`;
+
+        const role = document.createElement('span');
+        role.className = 'ai-message-role';
+        role.textContent = message.role === 'user' ? 'You' : 'LUNEX AI';
+
+        const content = document.createElement('div');
+        content.textContent = String(message.content || '');
+
+        item.append(role, content);
+        container.appendChild(item);
+    }
+
+    if (aiThinking) {
+        const loading = document.createElement('div');
+        loading.className = 'ai-message assistant ai-thinking';
+
+        const role = document.createElement('span');
+        role.className = 'ai-message-role';
+        role.textContent = 'LUNEX AI';
+
+        const body = document.createElement('div');
+        body.className = 'ai-thinking-content';
+
+        const label = document.createElement('span');
+        label.textContent = 'Thinking';
+
+        const dots = document.createElement('span');
+        dots.className = 'ai-thinking-dots';
+        dots.innerHTML = '<i></i><i></i><i></i>';
+
+        body.append(label, dots);
+        loading.append(role, body);
+        container.appendChild(loading);
+    }
+
+    container.scrollTop = container.scrollHeight;
+}
+
+
+async function aiLoad() {
+    try {
+        const [statusResult, historyResult] = await Promise.all([
+            api('/api/ai/status'),
+            api('/api/ai/history')
+        ]);
+
+        const status = statusResult.status || {};
+        aiMessages = Array.isArray(historyResult.history)
+            ? historyResult.history
+            : [];
+
+        aiRenderMessages();
+
+        const detail = $('ai-runtime-detail');
+        const startButton = $('ai-start-btn');
+        const stopButton = $('ai-stop-btn');
+
+        if (detail) {
+            detail.textContent = status.running
+                ? `Runtime running • PID ${status.pid || '-'} • Model ${status.model}`
+                : status.installed && status.modelInstalled
+                    ? 'Runtime and model installed • Ready to start'
+                    : !status.installed
+                        ? 'Runtime not installed. Run: lx hosting ai install'
+                        : 'Model not installed. Run: lx hosting ai install';
+        }
+
+        if (startButton) startButton.disabled = !!status.running;
+        if (stopButton) stopButton.disabled = !status.running;
+
+        aiSetStatus(
+            status.running ? 'Running' :
+            status.installed && status.modelInstalled ? 'Stopped' : 'Not installed',
+            status.running ? 'ready' : ''
+        );
+    } catch (error) {
+        aiSetStatus('Backend unavailable', 'error');
+        console.error('Local AI load error:', error);
+    }
+}
+
+async function aiStart() {
+    try {
+        aiSetStatus('Starting...', 'loading');
+        await api('/api/ai/start', {
+            method: 'POST',
+            body: JSON.stringify({})
+        });
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        await aiLoad();
+    } catch (error) {
+        aiSetStatus('Start failed', 'error');
+        alert(error.message);
+        await aiLoad();
+    }
+}
+
+async function aiStop() {
+    try {
+        aiSetStatus('Stopping...', 'loading');
+        await api('/api/ai/stop', {
+            method: 'POST',
+            body: JSON.stringify({})
+        });
+        await aiLoad();
+    } catch (error) {
+        aiSetStatus('Stop failed', 'error');
+        alert(error.message);
+    }
+}
+
+async function aiSend() {
+    if (aiBusy) return;
+
+    const input = $('ai-prompt');
+    const prompt = input.value.trim();
+    if (!prompt) return;
+
+    aiBusy = true;
+    input.value = '';
+
+    aiMessages.push({ role: 'user', content: prompt });
+    aiThinking = true;
+    aiRenderMessages();
+    aiSetStatus('AI is responding...', 'loading');
+
+    try {
+        const result = await api('/api/ai/chat', {
+            method: 'POST',
+            body: JSON.stringify({ messages: aiMessages.slice(-20) })
+        });
+
+        if (!result.reply) throw new Error('Local AI returned an empty response.');
+
+        aiThinking = false;
+        aiMessages.push({ role: 'assistant', content: result.reply });
+        aiRenderMessages();
+        aiSetStatus('Running', 'ready');
+    } catch (error) {
+        aiThinking = false;
+        aiMessages.push({
+            role: 'assistant',
+            content: `Error: ${error.message}`
+        });
+        aiRenderMessages();
+        aiSetStatus('Request failed', 'error');
+    } finally {
+        aiBusy = false;
+    }
+}
+
+async function aiClearHistory() {
+    if (!confirm('Clear all AI conversation history?')) return;
+
+    try {
+        await api('/api/ai/history/clear', {
+            method: 'POST',
+            body: JSON.stringify({})
+        });
+
+        aiMessages = [];
+        aiRenderMessages();
+        aiSetStatus('History cleared', 'ready');
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
 // AUTO REFRESH
 // ==========================================================
 
@@ -1955,6 +2715,8 @@ function startAutoRefresh() {
             refreshConsole();
         }
     }, 5000);
+
+    startResourceMonitor();
 }
 
 // ==========================================================
@@ -1971,6 +2733,12 @@ function initialize() {
 // ==========================================================
 // GLOBAL FUNCTIONS FOR HTML onclick
 // ==========================================================
+
+window.aiLoad = aiLoad;
+window.aiStart = aiStart;
+window.aiStop = aiStop;
+window.aiSend = aiSend;
+window.aiClearHistory = aiClearHistory;
 
 window.loadData = loadData;
 

@@ -7,6 +7,8 @@
     <meta name="theme-color" content="#10131b">
     <title>LUNEX Hosting Panel</title>
     <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="vendor/codemirror/codemirror.min.css">
+<link rel="stylesheet" href="vendor/codemirror/dracula.min.css">
 </head>
 <body>
     <aside class="sidebar">
@@ -22,8 +24,9 @@
             <button class="nav-item active" data-page="dashboard">▦ Dashboard</button>
             <button class="nav-item" data-page="servers">▣ Servers</button>
             <button class="nav-item" data-page="files">▤ File Manager</button>
-            <button class="nav-item" data-page="commands">⌘ Custom Commands</button>
-            <button class="nav-item" data-page="startup">⚙ Startup Configuration</button>
+            <button class="nav-item" data-page="tools">⌘ Server Tools</button>
+            <button class="nav-item" data-page="ai">✦ AI Assistant</button>
+            <button class="nav-item" data-page="ai-runtime">⚙ AI Runtime</button>
         </nav>
 
         <div class="sidebar-bottom">
@@ -36,12 +39,60 @@
         <header class="topbar">
             <div>
                 <h1 id="page-title">Dashboard</h1>
-                <p>Manage your local hosting environment.</p>
             </div>
-            <button class="refresh-btn" onclick="loadData()">↻ Refresh</button>
+
         </header>
 
         <!-- DASHBOARD -->
+
+        <section id="ai-page" hidden>
+            <div class="page-heading ai-page-heading">
+                <button class="btn-secondary" onclick="aiClearHistory()">Clear History</button>
+            </div>
+
+
+
+            <div class="ai-layout">
+                <div class="panel ai-chat-panel">
+                    <div class="panel-header">
+                        <h3>Conversation</h3>
+                        <span class="status-badge">Local Model</span>
+                    </div>
+                    <div id="ai-messages" class="ai-messages">
+                        <div class="ai-welcome">
+                            <h3>Welcome to LUNEX AI</h3>
+                            <p>Start the local runtime to begin chatting.</p>
+                        </div>
+                    </div>
+                    <div class="ai-composer">
+                        <textarea id="ai-prompt" rows="3" placeholder="Ask LUNEX AI anything..."></textarea>
+                        <button class="btn-primary" onclick="aiSend()">Send</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+
+        <section id="ai-runtime-page" hidden>
+            <div class="panel ai-runtime-panel">
+                <div class="panel-header">
+                    <h3>Local AI Runtime</h3>
+                    <span id="ai-status" class="status-badge">Checking...</span>
+                </div>
+                <div class="ai-runtime-info">
+                    <div>
+                        <strong>Qwen2.5 0.5B Instruct</strong>
+                        <p id="ai-runtime-detail">Checking runtime and model...</p>
+                    </div>
+                    <div class="ai-settings-actions">
+                        <button id="ai-start-btn" class="btn-primary" onclick="aiStart()">Start AI</button>
+                        <button id="ai-stop-btn" class="btn-secondary" onclick="aiStop()">Stop AI</button>
+                    </div>
+                </div>
+                <p class="ai-note">Local inference • 127.0.0.1:8090 • No cloud API key required.</p>
+            </div>
+        </section>
+
         <section id="dashboard-page">
             <div class="stats">
                 <article class="stat-card">
@@ -63,6 +114,75 @@
                 </article>
             </div>
 
+            <section id="lunex-resource-monitor" class="resource-monitor">
+                <div class="resource-heading">
+                    <div>
+                        <h2>System Overview</h2>
+                        <p>Live device resource monitoring</p>
+                    </div>
+                    <span class="live-indicator"><i></i> LIVE</span>
+                </div>
+
+                <div class="resource-grid">
+                    <article class="resource-card">
+                        <div class="resource-card-top">
+                            <span>LUNEX PROCESS CPU</span><span class="resource-icon">⌁</span>
+                        </div>
+                        <strong id="resource-cpu">--%</strong>
+                        <div class="resource-track"><i id="resource-cpu-bar"></i></div>
+                        <small id="resource-cpu-detail">Waiting for data...</small>
+                    </article>
+
+                    <article class="resource-card">
+                        <div class="resource-card-top">
+                            <span>MEMORY</span><span class="resource-icon">▤</span>
+                        </div>
+                        <strong id="resource-memory">--%</strong>
+                        <div class="resource-track"><i id="resource-memory-bar"></i></div>
+                        <small id="resource-memory-detail">Waiting for data...</small>
+                    </article>
+
+                    <article class="resource-card">
+                        <div class="resource-card-top">
+                            <span>STORAGE</span><span class="resource-icon">▰</span>
+                        </div>
+                        <strong id="resource-disk">--%</strong>
+                        <div class="resource-track"><i id="resource-disk-bar"></i></div>
+                        <small id="resource-disk-detail">Waiting for data...</small>
+                    </article>
+
+                    <article class="resource-card">
+                        <div class="resource-card-top">
+                            <span>NETWORK</span><span class="resource-icon">⇅</span>
+                        </div>
+                        <strong id="resource-network">--</strong>
+                        <div class="network-speeds">
+                            <span>↓ <b id="resource-download">--</b></span>
+                            <span>↑ <b id="resource-upload">--</b></span>
+                        </div>
+                        <small id="resource-network-detail">Waiting for counters...</small>
+                    </article>
+                </div>
+
+                <div class="resource-chart-card">
+                    <div class="resource-chart-heading">
+                        <div>
+                            <h3>Performance Activity</h3>
+                            <p>Recent CPU and memory usage</p>
+                        </div>
+                        <div class="chart-legend">
+                            <span><i class="legend-cpu"></i> CPU</span>
+                            <span><i class="legend-memory"></i> Memory</span>
+                        </div>
+                    </div>
+                    <canvas id="resource-chart" height="150"></canvas>
+                    <div class="resource-footer">
+                        <span id="resource-uptime">Uptime: --</span>
+                        <span id="resource-updated">Waiting for update</span>
+                    </div>
+                </div>
+            </section>
+
             <div class="section-heading">
                 <div>
                     <h2>Your Servers</h2>
@@ -78,7 +198,6 @@
         <section id="servers-page" hidden>
             <div class="section-heading">
                 <div>
-                    <h2>All Servers</h2>
                     <p>All registered hosting processes.</p>
                 </div>
                 <button class="primary-btn" onclick="showCreate()">+ Create Server</button>
@@ -91,7 +210,6 @@
         <section id="files-page" hidden>
             <div class="section-heading">
                 <div>
-                    <h2>File Manager</h2>
                     <p>Manage files inside your hosting directories.</p>
                 </div>
             </div>
@@ -136,6 +254,16 @@
             </div>
 
             <div class="file-list-container">
+                <div class="file-search-box">
+                    <i data-lucide="search"></i>
+                    <input
+                        type="search"
+                        placeholder="Search files and folders..."
+                        oninput="filterFiles(this.value)"
+                        autocomplete="off"
+                    >
+                </div>
+
                 <div class="file-list-header">
                     <span>Name</span>
                     <span>Type</span>
@@ -166,6 +294,11 @@
                 <div class="editor-toolbar">
                     <span id="editor-language">TEXT</span>
                     <span id="editor-status">Ready</span>
+                    <button
+                        class="refresh-btn"
+                        type="button"
+                        onclick="copyEditorCode()"
+                    >Copy Code</button>
                 </div>
 
                 <textarea
@@ -178,6 +311,21 @@
                 ></textarea>
             </div>
         </section>
+
+        <!-- SERVER TOOLS TABS -->
+        <div id="tools-tabs" class="tools-tabs" hidden>
+            <button class="tool-tab active"
+                data-tool-tab="commands"
+                onclick="switchToolTab('commands')">
+                ⌘ Custom Commands
+            </button>
+
+            <button class="tool-tab"
+                data-tool-tab="startup"
+                onclick="switchToolTab('startup')">
+                ⚙ Startup Configuration
+            </button>
+        </div>
 
         <!-- CUSTOM COMMANDS -->
         <section id="commands-page" hidden>
@@ -550,6 +698,20 @@
 
     <div id="toast" class="toast"></div>
 
-    <script src="app.js"></script>
+    <script src="vendor/codemirror/codemirror.min.js"></script>
+<script src="vendor/codemirror/mode/javascript/javascript.min.js"></script>
+<script src="vendor/codemirror/mode/python/python.min.js"></script>
+<script src="vendor/codemirror/mode/clike/clike.min.js"></script>
+<script src="vendor/codemirror/mode/xml/xml.min.js"></script>
+<script src="vendor/codemirror/mode/css/css.min.js"></script>
+<script src="vendor/codemirror/mode/htmlmixed/htmlmixed.min.js"></script>
+<script src="vendor/codemirror/mode/php/php.min.js"></script>
+<script src="vendor/codemirror/mode/shell/shell.min.js"></script>
+<script src="vendor/codemirror/mode/sql/sql.min.js"></script>
+<script src="vendor/codemirror/mode/yaml/yaml.min.js"></script>
+<script src="vendor/codemirror/mode/markdown/markdown.min.js"></script>
+<script src="vendor/codemirror/mode/properties/properties.min.js"></script>
+<script src="app.js"></script>
+<script src="select-ui.js"></script>
 </body>
 </html>

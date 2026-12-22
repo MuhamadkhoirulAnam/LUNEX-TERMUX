@@ -53,7 +53,10 @@ fi
 
 echo "[1/3] Checking GitHub source..."
 
-TMP="$(mktemp "${TMPDIR:-$PREFIX/tmp}/lunex-installer.XXXXXX")" \
+UPDATE_TMP_DIR="$HOME/tmp"
+mkdir -p "$UPDATE_TMP_DIR" || error "Tidak bisa membuat direktori sementara."
+
+TMP="$(mktemp "$UPDATE_TMP_DIR/lunex-installer.XXXXXX")" \
     || error "Tidak bisa membuat file sementara."
 
 echo "[2/3] Downloading latest installer..."

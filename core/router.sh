@@ -83,6 +83,15 @@ lunex_help() {
     printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel logs' "$C_RESET" 'View panel logs'
     printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting panel open' "$C_RESET" 'Open panel in browser'
 
+    printf '\n  %bLOCAL AI%b\n' "$C_CYAN" "$C_RESET"
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting ai install' "$C_RESET" 'Install Local AI and starter model'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting ai status' "$C_RESET" 'Check Local AI status'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting ai start' "$C_RESET" 'Start Local AI'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting ai stop' "$C_RESET" 'Stop Local AI'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting ai model' "$C_RESET" 'View installed model'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting ai logs' "$C_RESET" 'View Local AI logs'
+    printf '  %b%-38s%b %s\n' "$C_GREEN" 'lx hosting ai uninstall' "$C_RESET" 'Remove Local AI runtime'
+
     printf '\n  %bEXAMPLES%b\n' "$C_CYAN" "$C_RESET"
     printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting start python 8080 <directory>' "$C_RESET"
     printf '  %b%s%b\n' "$C_YELLOW" 'lx hosting start php 8000 <directory>' "$C_RESET"
@@ -233,6 +242,21 @@ lunex_dispatch() {
             ;;
 
         *)
+            local local_commands="$HOME/.config/lunex/commands.sh"
+
+            if [[ -f "$local_commands" ]]; then
+                source "$local_commands"
+
+                if declare -F lunex_local_command >/dev/null 2>&1; then
+                    lunex_local_command "$command" "$@"
+                    local local_status=$?
+
+                    if [[ $local_status -ne 127 ]]; then
+                        return "$local_status"
+                    fi
+                fi
+            fi
+
             ui_error "Unknown command: $command"
             echo "Gunakan: lx help"
             return 1

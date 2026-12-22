@@ -1014,6 +1014,17 @@ hosting_command() {
         install)
             hosting_install "${1:-}"
             ;;
+        ai)
+            local ai_file="$HOSTING_MODULE_DIR/ai/ai.sh"
+
+            if [[ ! -f "$ai_file" ]]; then
+                hosting_error "Local AI module tidak ditemukan."
+                return 1
+            fi
+
+            source "$ai_file" || return 1
+            hosting_ai_command "$@"
+            ;;
         panel)
             hosting_panel "${1:-start}"
             ;;

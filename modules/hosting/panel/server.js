@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const HOSTING_FILE = path.join(ROOT, 'modules/hosting/hosting.sh');
@@ -19,9 +19,12 @@ const DATA_DIR = path.join(HOME_DIR, '.local/share/lunex/hosting');
 const INSTANCES_DIR = path.join(DATA_DIR, 'instances');
 const LOGS_DIR = path.join(DATA_DIR, 'logs');
 const COMMANDS_DIR = path.join(DATA_DIR, 'commands');
+const AI_CONFIG_FILE = path.join(DATA_DIR, 'ai-config.json');
+const AI_HISTORY_FILE = path.join(DATA_DIR, 'ai-history.json');
+
 
 const HOST = '127.0.0.1';
-const PORT = 8080;
+const PORT = Number(process.env.LUNEX_PANEL_PORT || 8080);
 const VERSION = '2.4.0';
 
 const MAX_BODY = 1024 * 1024;
@@ -42,6 +45,113 @@ for (const dir of [
 }
 
 // ==========================================================
+
+// ==========================================================
+// LUNEX AI STORAGE
+// ==========================================================
+
+function getAIConfig() {
+    const config = readJSONFile(AI_CONFIG_FILE, {});
+
+    return {
+        baseUrl: config.baseUrl || '',
+        apiKey: config.apiKey || '',
+        model: config.model || '',
+        temperature: Number.isFinite(config.temperature)
+            ? config.temperature : 0.7,
+        maxTokens: Number.isInteger(config.maxTokens)
+            ? config.maxTokens : 2048
+    };
+}
+
+function saveAIConfig(input) {
+    if (!input || typeof input !== 'object') {
+        throw new Error('Invalid AI configuration.');
+    }
+
+    const baseUrl = String(input.baseUrl || '').trim();
+    const model = String(input.model || '').trim();
+    const apiKey = typeof input.apiKey === 'string'
+        ? input.apiKey.trim() : '';
+
+    let parsed;
+    try {
+        parsed = new URL(baseUrl);
+    } catch {
+        throw new Error('Enter a valid API Base URL.');
+    }
+
+    if (
+        !['http:', 'https:'].includes(parsed.protocol) ||
+        parsed.username || parsed.password ||
+        parsed.search || parsed.hash
+    ) {
+        throw new Error('Invalid API Base URL.');
+    }
+
+    if (!model || model.length > 200) {
+        throw new Error('Enter a valid model name.');
+    }
+
+    if (apiKey.length > 4096) {
+        throw new Error('API key is too long.');
+    }
+
+    const temperature = Number(input.temperature);
+    const maxTokens = Number(input.maxTokens);
+
+    if (!Number.isFinite(temperature) ||
+        temperature < 0 || temperature > 2) {
+        throw new Error('Temperature must be between 0 and 2.');
+    }
+
+    if (!Number.isInteger(maxTokens) ||
+        maxTokens < 1 || maxTokens > 32000) {
+        throw new Error('Max Tokens must be between 1 and 32000.');
+    }
+
+    const previous = getAIConfig();
+
+    const config = {
+        baseUrl: parsed.href.replace(/\/+$/, ''),
+        apiKey: apiKey || previous.apiKey,
+        model,
+        temperature,
+        maxTokens
+    };
+
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(
+        AI_CONFIG_FILE,
+        JSON.stringify(config, null, 2),
+        { encoding: 'utf8', mode: 0o600 }
+    );
+    fs.chmodSync(AI_CONFIG_FILE, 0o600);
+
+    return {
+        baseUrl: config.baseUrl,
+        model: config.model,
+        temperature: config.temperature,
+        maxTokens: config.maxTokens,
+        apiKeySet: Boolean(config.apiKey)
+    };
+}
+
+function getAIHistory() {
+    const history = readJSONFile(AI_HISTORY_FILE, []);
+    return Array.isArray(history) ? history.slice(-200) : [];
+}
+
+function saveAIHistory(history) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(
+        AI_HISTORY_FILE,
+        JSON.stringify(history.slice(-200), null, 2),
+        { encoding: 'utf8', mode: 0o600 }
+    );
+    fs.chmodSync(AI_HISTORY_FILE, 0o600);
+}
+
 // UTILITIES
 // ==========================================================
 
@@ -84,6 +194,118 @@ function readJSONFile(file, fallback) {
     } catch {
         return fallback;
     }
+}
+
+
+
+const LOCAL_AI_DIR = path.join(DATA_DIR, 'ai');
+const LOCAL_AI_BIN = path.join(LOCAL_AI_DIR, 'src', 'llama.cpp', 'build', 'bin', 'llama-server');
+const LOCAL_AI_MODEL = path.join(LOCAL_AI_DIR, 'models', 'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf');
+const LOCAL_AI_PID = path.join(LOCAL_AI_DIR, 'ai.pid');
+const LOCAL_AI_LOG = path.join(LOCAL_AI_DIR, 'ai.log');
+const LOCAL_AI_URL = 'http://127.0.0.1:8090';
+
+function getLocalAIStatus() {
+    let pid = 0;
+    try {
+        pid = Number(fs.readFileSync(LOCAL_AI_PID, 'utf8').trim());
+    } catch {}
+
+    let running = false;
+    if (Number.isInteger(pid) && pid > 1) {
+        try {
+            process.kill(pid, 0);
+            const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
+            running = cmd.includes(LOCAL_AI_BIN);
+        } catch {}
+    }
+
+    return {
+        installed: fs.existsSync(LOCAL_AI_BIN),
+        modelInstalled: fs.existsSync(LOCAL_AI_MODEL),
+        running,
+        pid: running ? pid : null,
+        endpoint: LOCAL_AI_URL,
+        model: 'Qwen2.5 0.5B Instruct Q4_K_M'
+    };
+}
+
+function startLocalAI() {
+    const status = getLocalAIStatus();
+    if (status.running) return status;
+    if (!status.installed) throw new Error('Runtime belum terpasang. Jalankan lx hosting ai install.');
+    if (!status.modelInstalled) throw new Error('Model belum tersedia.');
+
+    fs.mkdirSync(LOCAL_AI_DIR, { recursive: true });
+    const fd = fs.openSync(LOCAL_AI_LOG, 'a');
+    let child;
+
+    try {
+        child = spawn(LOCAL_AI_BIN, [
+            '-m', LOCAL_AI_MODEL,
+            '--host', '127.0.0.1',
+            '--port', '8090',
+            '--ctx-size', '1024',
+            '--threads', '2',
+            '--parallel', '1'
+        ], { detached: true, stdio: ['ignore', fd, fd] });
+    } finally {
+        fs.closeSync(fd);
+    }
+
+    if (!child.pid) throw new Error('Gagal menjalankan Local AI.');
+    fs.writeFileSync(LOCAL_AI_PID, String(child.pid));
+    child.unref();
+
+    return { ...getLocalAIStatus(), running: true, pid: child.pid };
+}
+
+function stopLocalAI() {
+    const status = getLocalAIStatus();
+    if (!status.running) {
+        try { fs.unlinkSync(LOCAL_AI_PID); } catch {}
+        return getLocalAIStatus();
+    }
+
+    process.kill(status.pid, 'SIGTERM');
+    return { ...status, running: false };
+}
+
+async function callAIProvider(messages, tokenLimit) {
+    if (!getLocalAIStatus().running) {
+        throw new Error('Local AI offline. Jalankan Start AI terlebih dahulu.');
+    }
+
+    let response;
+    try {
+        response = await fetch(LOCAL_AI_URL + '/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(120000),
+            body: JSON.stringify({
+                model: 'local-model',
+                messages,
+                temperature: 0.7,
+                max_tokens: Math.min(Number(tokenLimit) || 512, 1024),
+                stream: false
+            })
+        });
+    } catch (error) {
+        throw new Error(error.name === 'TimeoutError'
+            ? 'Local AI response timed out.'
+            : 'Tidak dapat terhubung ke Local AI.');
+    }
+
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+        throw new Error(String(result?.error?.message || `Local AI HTTP ${response.status}`).slice(0, 500));
+    }
+
+    const reply = result?.choices?.[0]?.message?.content;
+    if (typeof reply !== 'string' || !reply.trim()) {
+        throw new Error('Local AI mengirim jawaban kosong.');
+    }
+    return reply.trim();
 }
 
 function getInstance(id) {
@@ -1318,19 +1540,25 @@ function getCPU() {
     };
 }
 
-let previousCPU = getCPU();
+// LUNEX PROCESS CPU MONITOR
+let previousProcessCPU = process.cpuUsage();
+let previousProcessTime = process.hrtime();
 
 function getCPUUsage() {
-    const current = getCPU();
+    const elapsedTime = process.hrtime(previousProcessTime);
+    const elapsedMicros =
+        elapsedTime[0] * 1000000 + elapsedTime[1] / 1000;
 
-    const total = current.total - previousCPU.total;
-    const idle = current.idle - previousCPU.idle;
+    const cpuDelta = process.cpuUsage(previousProcessCPU);
 
-    previousCPU = current;
+    previousProcessCPU = process.cpuUsage();
+    previousProcessTime = process.hrtime();
 
-    if (total <= 0) return 0;
+    if (elapsedMicros <= 0) return null;
 
-    return Number(((1 - idle / total) * 100).toFixed(2));
+    const usedMicros = cpuDelta.user + cpuDelta.system;
+
+    return Number((usedMicros / elapsedMicros * 100).toFixed(2));
 }
 
 function getDisk() {
@@ -1375,19 +1603,118 @@ function getDisk() {
     };
 }
 
+function getNetworkCounters() {
+    let rxBytes = 0;
+    let txBytes = 0;
+    let found = false;
+
+    try {
+        const content = fs.readFileSync('/proc/net/dev', 'utf8');
+        for (const line of content.split(/\r?\n/).slice(2)) {
+            const parts = line.trim().split(/\s+/);
+            if (parts.length < 10) continue;
+            const iface = parts[0].replace(':', '');
+            if (!iface || iface === 'lo') continue;
+
+            const rx = Number(parts[1]);
+            const tx = Number(parts[9]);
+            if (!Number.isFinite(rx) || !Number.isFinite(tx)) continue;
+
+            rxBytes += rx;
+            txBytes += tx;
+            found = true;
+        }
+    } catch {}
+
+    if (!found) {
+        try {
+            const interfaces = fs.readdirSync('/sys/class/net');
+            for (const iface of interfaces) {
+                if (iface === 'lo') continue;
+
+                try {
+                    const rx = Number(fs.readFileSync(
+                        `/sys/class/net/${iface}/statistics/rx_bytes`, 'utf8'
+                    ).trim());
+                    const tx = Number(fs.readFileSync(
+                        `/sys/class/net/${iface}/statistics/tx_bytes`, 'utf8'
+                    ).trim());
+
+                    if (!Number.isFinite(rx) || !Number.isFinite(tx)) continue;
+                    rxBytes += rx;
+                    txBytes += tx;
+                    found = true;
+                } catch {}
+            }
+        } catch {}
+    }
+
+    return found ? { rxBytes, txBytes, available: true } : {
+        rxBytes: null,
+        txBytes: null,
+        available: false
+    };
+}
+
+
+function getCPUCoreCount() {
+    try {
+        const online = fs.readFileSync(
+            '/sys/devices/system/cpu/online', 'utf8'
+        ).trim();
+
+        return online.split(',').reduce((count, part) => {
+            const range = part.split('-').map(Number);
+            if (range.length === 2) return count + range[1] - range[0] + 1;
+            return count + 1;
+        }, 0);
+    } catch {
+        return 0;
+    }
+}
+
+function getCPUFrequencyAverage() {
+    try {
+        const root = '/sys/devices/system/cpu';
+        const cores = fs.readdirSync(root).filter(name => /^cpu\d+$/.test(name));
+        const values = [];
+
+        for (const core of cores) {
+            try {
+                const value = Number(fs.readFileSync(
+                    `${root}/${core}/cpufreq/scaling_cur_freq`, 'utf8'
+                ).trim());
+
+                if (Number.isFinite(value) && value > 0) {
+                    values.push(value);
+                }
+            } catch {}
+        }
+
+        if (!values.length) return null;
+
+        return Math.round(values.reduce((a, b) => a + b, 0) / values.length / 1000);
+    } catch {
+        return null;
+    }
+}
+
 function getResources() {
     const memory = getMemory();
     const disk = getDisk();
     const cpus = os.cpus();
+    const frequency = getCPUFrequencyAverage();
 
     return {
         cpu: {
             usage: getCPUUsage(),
-            cores: cpus.length,
-            model: cpus[0]?.model || 'Unknown'
+            cores: cpus.length || getCPUCoreCount(),
+            model: cpus[0]?.model ||
+                (frequency ? `Android CPU · ${frequency} MHz avg` : 'Android CPU')
         },
         memory,
         disk,
+        network: getNetworkCounters(),
         uptime: os.uptime(),
         loadAverage: os.loadavg(),
         platform: os.platform(),
@@ -1815,6 +2142,55 @@ async function handleAPI(req, res, url) {
         });
     }
 
+    // DOWNLOAD FILE
+    match = pathname.match(/^\/api\/download\/([a-zA-Z0-9_-]+)$/);
+
+    if (req.method === 'GET' && match) {
+        const id = match[1];
+        const relativePath = url.searchParams.get('path') || '';
+        const target = getSafePath(id, relativePath);
+
+        if (!fs.existsSync(target)) {
+            throw new Error('File not found.');
+        }
+
+        const stats = fs.lstatSync(target);
+
+        if (stats.isSymbolicLink() || !stats.isFile()) {
+            throw new Error('Only regular files can be downloaded.');
+        }
+
+        const filename = path.basename(target);
+        const fallback = filename
+            .replace(/[^\x20-\x7E]/g, '_')
+            .replace(/["\\]/g, '_') || 'download';
+
+        res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': stats.size,
+            'Content-Disposition':
+                `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'no-store'
+        });
+
+        const stream = fs.createReadStream(target);
+
+        stream.on('error', error => {
+            if (!res.headersSent) {
+                sendJSON(res, 500, {
+                    success: false,
+                    message: 'Unable to download file.'
+                });
+            } else {
+                res.destroy(error);
+            }
+        });
+
+        stream.pipe(res);
+        return;
+    }
+
     // READ FILE
     match = pathname.match(
         /^\/api\/file\/([a-zA-Z0-9_-]+)$/
@@ -1855,6 +2231,35 @@ async function handleAPI(req, res, url) {
         return sendJSON(res, 200, {
             success: true,
             startup: getStartup(match[1])
+        });
+    }
+
+
+    // LUNEX AI GET ROUTES
+
+    if (req.method === 'GET' && pathname === '/api/ai/config') {
+        const config = getAIConfig();
+
+        return sendJSON(res, 200, {
+            success: true,
+            config: {
+                baseUrl: config.baseUrl,
+                model: config.model,
+                temperature: config.temperature,
+                maxTokens: config.maxTokens,
+                apiKeySet: Boolean(config.apiKey)
+            }
+        });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ai/status') {
+        return sendJSON(res, 200, { success: true, status: getLocalAIStatus() });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ai/history') {
+        return sendJSON(res, 200, {
+            success: true,
+            history: getAIHistory()
         });
     }
 
@@ -1899,6 +2304,155 @@ async function handleAPI(req, res, url) {
         return sendJSON(res, 400, {
             success: false,
             message: error.message
+        });
+    }
+
+
+    // LUNEX AI API ROUTES
+
+    if (pathname === '/api/ai/start') {
+        try {
+            return sendJSON(res, 200, {
+                success: true, status: startLocalAI()
+            });
+        } catch (error) {
+            return sendJSON(res, 400, { success: false, message: error.message });
+        }
+    }
+
+    if (pathname === '/api/ai/stop') {
+        try {
+            return sendJSON(res, 200, {
+                success: true, status: stopLocalAI()
+            });
+        } catch (error) {
+            return sendJSON(res, 400, { success: false, message: error.message });
+        }
+    }
+
+
+    if (pathname === '/api/ai/config') {
+        try {
+            const config = saveAIConfig(body);
+
+            return sendJSON(res, 200, {
+                success: true,
+                config,
+                message: 'AI configuration saved.'
+            });
+        } catch (error) {
+            return sendJSON(res, 400, {
+                success: false,
+                message: error.message
+            });
+        }
+    }
+
+    if (pathname === '/api/ai/test') {
+        try {
+            await callAIProvider([
+                {
+                    role: 'user',
+                    content: 'Reply with OK.'
+                }
+            ], 8);
+
+            return sendJSON(res, 200, {
+                success: true,
+                message: 'Connection successful.'
+            });
+        } catch (error) {
+            return sendJSON(res, 502, {
+                success: false,
+                message: error.message
+            });
+        }
+    }
+
+    if (pathname === '/api/ai/chat') {
+        try {
+            if (!Array.isArray(body.messages) ||
+                body.messages.length < 1) {
+                throw new Error('No chat messages provided.');
+            }
+
+            const messages = body.messages.slice(-40);
+
+            for (const message of messages) {
+                if (
+                    !message ||
+                    !['user', 'assistant'].includes(message.role) ||
+                    typeof message.content !== 'string' ||
+                    !message.content.trim() ||
+                    message.content.length > 12000
+                ) {
+                    throw new Error('Invalid chat message.');
+                }
+            }
+
+            const latestUser = [...messages]
+                .reverse()
+                .find(message => message.role === 'user');
+
+            if (!latestUser) {
+                throw new Error('A user message is required.');
+            }
+
+            const systemPrompt = [
+                'Kamu adalah LUNEX AI, asisten bawaan LUNEX Terminal untuk Android.',
+                'LUNEX Terminal dibuat dan dikembangkan oleh MuhamadkhoirulAnam.',
+                'Jika ditanya siapa pembuat, developer, atau pencipta LUNEX Terminal, jawab dengan jelas: MuhamadkhoirulAnam.',
+                'Jangan mengaku sebagai pembuat LUNEX Terminal. Kamu adalah AI Assistant yang berjalan di dalam proyek tersebut.',
+                'Model AI yang digunakan saat ini adalah Qwen2.5 0.5B, sedangkan pembuat LUNEX Terminal adalah MuhamadkhoirulAnam.',
+                'Kamu membantu pengguna memahami dan mengelola LUNEX Terminal serta Hosting Panel.',
+                'Kamu juga asisten umum yang dapat membantu pemrograman, Linux, Termux, Node.js, Python, PHP, dan troubleshooting.',
+                'Jawab menggunakan bahasa yang digunakan pengguna. Utamakan bahasa Indonesia yang jelas, natural, dan langsung ke inti.',
+                'Berikan instruksi teknis secara bertahap dan contoh perintah yang bisa dijalankan.',
+                'Jangan mengaku telah mengakses panel, membaca file, menjalankan perintah, atau mengubah sistem jika kamu belum benar-benar melakukannya.',
+                'Jangan mengarang fitur, informasi, atau hasil eksekusi.',
+                'Jangan menolak pertanyaan biasa yang aman. Jika tidak mengetahui jawabannya, jelaskan keterbatasanmu.',
+                'Jangan mengulang salam atau kalimat penolakan secara otomatis.'
+            ].join(' ');
+
+            const reply = await callAIProvider([
+                { role: 'system', content: systemPrompt },
+                ...messages
+            ]);
+
+            const history = getAIHistory();
+
+            history.push({
+                role: 'user',
+                content: latestUser.content,
+                timestamp: Date.now()
+            });
+
+            history.push({
+                role: 'assistant',
+                content: reply,
+                timestamp: Date.now()
+            });
+
+            saveAIHistory(history);
+
+            return sendJSON(res, 200, {
+                success: true,
+                reply
+            });
+        } catch (error) {
+            return sendJSON(res, 502, {
+                success: false,
+                message: error.message
+            });
+        }
+    }
+
+    if (pathname === '/api/ai/history/clear') {
+        saveAIHistory([]);
+
+        return sendJSON(res, 200, {
+            success: true,
+            message: 'AI conversation history cleared.'
         });
     }
 
@@ -2085,6 +2639,39 @@ async function handleAPI(req, res, url) {
             result.success ? 200 : 400,
             result
         );
+    }
+
+    // UPDATE SERVER DISPLAY NAME
+    match = pathname.match(
+        /^\/api\/server-name\/([a-zA-Z0-9_-]+)$/
+    );
+
+    if (match) {
+        const id = match[1];
+        const name = typeof body.name === 'string'
+            ? body.name.trim()
+            : '';
+
+        if (!safeId(id)) {
+            throw new Error('Invalid server ID.');
+        }
+
+        if (!name || name.length > 60) {
+            throw new Error('Server name must be 1-60 characters.');
+        }
+
+        const instance = getInstance(id);
+
+        if (!instance) {
+            throw new Error('Server not found.');
+        }
+
+        writeFile(instanceFile(id, 'name'), name);
+
+        return sendJSON(res, 200, {
+            success: true,
+            message: `Server name changed to ${name}.`
+        });
     }
 
     // REMOVE SERVER FROM PANEL
