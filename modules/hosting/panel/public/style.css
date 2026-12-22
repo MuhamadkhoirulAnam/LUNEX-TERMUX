@@ -5098,3 +5098,39 @@ button[onclick="commandClearOutput()"] {
         line-height: 1.4;
     }
 }
+
+@media (max-width: 700px) {
+    .mobile-brand {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0;
+    }
+
+    .mobile-brand-main {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+    }
+
+    .mobile-brand-main img {
+        width: 42px;
+        height: 42px;
+        object-fit: contain;
+    }
+
+    .mobile-brand-main strong {
+        color: #f1f5ff;
+        font-size: 20px;
+        font-weight: 900;
+        letter-spacing: 2px;
+    }
+
+    .mobile-brand span {
+        margin-left: 51px;
+        color: #91a5ff;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 3px;
+    }
+}
