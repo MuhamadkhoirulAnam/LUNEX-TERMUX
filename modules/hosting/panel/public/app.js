@@ -1517,7 +1517,7 @@ async function openFile(name) {
 
     try {
         $('editor-filename').textContent = name;
-        $('editor-path').textContent = file;
+        $('editor-path').textContent = currentPath || '/';
         $('editor-language').textContent =
             extension.toUpperCase() || 'TEXT';
 

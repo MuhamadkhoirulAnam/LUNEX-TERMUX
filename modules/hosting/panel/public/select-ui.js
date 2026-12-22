@@ -41,6 +41,8 @@
         menu.setAttribute('role', 'listbox');
         menu.hidden = true;
 
+        wrapper._lunexMenu = menu;
+
         select.parentNode.insertBefore(wrapper, select);
         wrapper.append(select, trigger, menu);
 
@@ -49,8 +51,40 @@
 
         function close() {
             wrapper.classList.remove('open');
+            menu.classList.remove('in-modal');
             menu.hidden = true;
             trigger.setAttribute('aria-expanded', 'false');
+
+            if (menu.parentNode === document.body) {
+                wrapper.appendChild(menu);
+            }
+
+            menu.style.left = '';
+            menu.style.top = '';
+            menu.style.width = '';
+            menu.style.maxHeight = '';
+        }
+
+        function positionMenu() {
+            if (menu.hidden || menu.parentNode !== document.body) return;
+
+            const rect = trigger.getBoundingClientRect();
+            const gap = 8;
+            const spaceBelow = window.innerHeight - rect.bottom - gap;
+            const spaceAbove = rect.top - gap;
+
+            const openAbove =
+                spaceBelow < 180 && spaceAbove > spaceBelow;
+
+            const available = openAbove ? spaceAbove : spaceBelow;
+            const height = Math.max(100, Math.min(280, available));
+
+            menu.style.left = `${rect.left}px`;
+            menu.style.width = `${rect.width}px`;
+            menu.style.maxHeight = `${height}px`;
+            menu.style.top = openAbove
+                ? `${Math.max(0, rect.top - height - gap)}px`
+                : `${rect.bottom + gap}px`;
         }
 
         function refresh() {
@@ -69,7 +103,6 @@
             text.textContent = selected?.textContent || 'Select an option';
 
             current.append(icon, text);
-
             menu.replaceChildren();
 
             Array.from(select.options).forEach((option, index) => {
@@ -84,9 +117,7 @@
                     String(index === select.selectedIndex)
                 );
 
-                if (option.disabled) {
-                    item.disabled = true;
-                }
+                item.disabled = option.disabled;
 
                 const itemIcon = document.createElement('span');
                 itemIcon.className = 'lunex-select-icon';
@@ -101,7 +132,8 @@
 
                 const check = document.createElement('span');
                 check.className = 'lunex-select-check';
-                check.textContent = index === select.selectedIndex ? '✓' : '';
+                check.textContent =
+                    index === select.selectedIndex ? '✓' : '';
 
                 item.append(itemIcon, itemText, check);
 
@@ -126,29 +158,43 @@
         trigger.addEventListener('click', () => {
             if (select.disabled) return;
 
-            const opening = menu.hidden;
-
-            document.querySelectorAll('.lunex-select.open').forEach(node => {
-                if (node !== wrapper) {
-                    node.classList.remove('open');
-                    node.querySelector('.lunex-select-menu').hidden = true;
-                    node.querySelector('.lunex-select-trigger')
-                        .setAttribute('aria-expanded', 'false');
-                }
-            });
-
-            if (opening) {
-                menu.hidden = false;
-                wrapper.classList.add('open');
-                trigger.setAttribute('aria-expanded', 'true');
-            } else {
+            if (!menu.hidden) {
                 close();
+                return;
             }
+
+            document.querySelectorAll('.lunex-select.open')
+                .forEach(node => {
+                    if (node !== wrapper) {
+                        node._lunexMenu?.setAttribute('hidden', '');
+                        node.classList.remove('open');
+
+                        const oldTrigger =
+                            node.querySelector('.lunex-select-trigger');
+
+                        oldTrigger?.setAttribute('aria-expanded', 'false');
+
+                        if (node._lunexMenu?.parentNode === document.body) {
+                            node.appendChild(node._lunexMenu);
+                        }
+                    }
+                });
+
+            wrapper.classList.add('open');
+            trigger.setAttribute('aria-expanded', 'true');
+
+            if (wrapper.closest('.modal')) {
+                menu.classList.add('in-modal');
+            } else {
+                menu.classList.remove('in-modal');
+            }
+
+            menu.hidden = false;
+            document.body.appendChild(menu);
+            positionMenu();
         });
 
         select.addEventListener('change', refresh);
-
-        select.addEventListener('disabled', refresh);
 
         const observer = new MutationObserver(refresh);
         observer.observe(select, {
@@ -180,29 +226,76 @@
         });
 
         document.addEventListener('click', event => {
-            if (event.target.closest('.lunex-select')) return;
+            if (
+                event.target.closest('.lunex-select') ||
+                event.target.closest('.lunex-select-menu')
+            ) return;
 
-            document.querySelectorAll('.lunex-select.open').forEach(wrapper => {
-                wrapper.classList.remove('open');
+            document.querySelectorAll('.lunex-select.open')
+                .forEach(wrapper => {
+                    wrapper.classList.remove('open');
 
-                const menu = wrapper.querySelector('.lunex-select-menu');
-                const trigger = wrapper.querySelector('.lunex-select-trigger');
+                    const menu = wrapper._lunexMenu;
+                    const trigger =
+                        wrapper.querySelector('.lunex-select-trigger');
 
-                if (menu) menu.hidden = true;
-                if (trigger) trigger.setAttribute('aria-expanded', 'false');
-            });
+                    if (menu) {
+                        menu.hidden = true;
+
+                        if (menu.parentNode === document.body) {
+                            wrapper.appendChild(menu);
+                        }
+
+                        menu.style.left = '';
+                        menu.style.top = '';
+                        menu.style.width = '';
+                        menu.style.maxHeight = '';
+                    }
+
+                    trigger?.setAttribute('aria-expanded', 'false');
+                });
         });
 
         document.addEventListener('keydown', event => {
-            if (event.key === 'Escape') {
-                document.querySelectorAll('.lunex-select.open').forEach(wrapper => {
-                    wrapper.classList.remove('open');
-                    wrapper.querySelector('.lunex-select-menu').hidden = true;
+            if (event.key !== 'Escape') return;
+
+            document.querySelectorAll('.lunex-select.open')
+                .forEach(wrapper => {
                     wrapper.querySelector('.lunex-select-trigger')
-                        .setAttribute('aria-expanded', 'false');
+                        ?.click();
                 });
-            }
         });
+
+        window.addEventListener('resize', () => {
+            document.querySelectorAll('.lunex-select.open')
+                .forEach(wrapper => {
+                    const menu = wrapper._lunexMenu;
+                    if (menu?.parentNode === document.body) {
+                        const rect = wrapper
+                            .querySelector('.lunex-select-trigger')
+                            .getBoundingClientRect();
+
+                        menu.style.left = `${rect.left}px`;
+                        menu.style.width = `${rect.width}px`;
+                    }
+                });
+        });
+
+        window.addEventListener('scroll', () => {
+            document.querySelectorAll('.lunex-select.open')
+                .forEach(wrapper => {
+                    const menu = wrapper._lunexMenu;
+                    if (menu?.parentNode === document.body) {
+                        const trigger =
+                            wrapper.querySelector('.lunex-select-trigger');
+                        const rect = trigger.getBoundingClientRect();
+
+                        menu.style.left = `${rect.left}px`;
+                        menu.style.width = `${rect.width}px`;
+                        menu.style.top = `${rect.bottom + 8}px`;
+                    }
+                });
+        }, true);
     }
 
     if (document.readyState === 'loading') {

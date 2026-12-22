@@ -14,7 +14,7 @@
     <aside class="sidebar">
         <div class="brand">
             <div class="brand-icon"><img src="lunex-logo.png" alt="LUNEX Logo"></div>
-            <div>
+            <div class="brand-text">
                 <strong>LUNEX</strong>
                 <small>HOSTING PANEL</small>
             </div>
@@ -457,7 +457,7 @@
             <div class="section-heading">
                 <div>
                     <h2>Startup Configuration</h2>
-                    <p>Configure how your application is installed and started.</p>
+                    <p>Manage startup, installation, and environment settings.</p>
                 </div>
             </div>
 
@@ -474,7 +474,7 @@
                         rows="3"
                         placeholder="node index.js"
                     ></textarea>
-                    <small>Command used to start your application.</small>
+
                 </div>
 
                 <div class="config-field">
@@ -484,7 +484,7 @@
                         rows="3"
                         placeholder="npm install"
                     ></textarea>
-                    <small>Command used to install application dependencies.</small>
+
                 </div>
 
                 <div class="config-field">
@@ -494,7 +494,7 @@
                         type="text"
                         placeholder="index.js"
                     >
-                    <small>Main application file or entry point.</small>
+
                 </div>
 
                 <div class="config-field">
@@ -517,10 +517,6 @@
                 <div class="config-actions">
                     <button class="primary-btn" onclick="startupSave()">
                         Save Configuration
-                    </button>
-
-                    <button class="secondary-btn" onclick="startupLoad()">
-                        Reload Configuration
                     </button>
 
                     <button class="secondary-btn" onclick="startupInstall()">
