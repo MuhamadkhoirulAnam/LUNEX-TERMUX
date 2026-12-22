@@ -299,7 +299,24 @@
                         type="button"
                         onclick="copyEditorCode()"
                     >Copy Code</button>
+                    <button class="refresh-btn" type="button"
+                        onclick="deleteEditorCode()">Delete Code</button>
                 </div>
+
+                <div class="editor-searchbar">
+    <input
+        id="editor-search-input"
+        type="text"
+        placeholder="Search in code..."
+        autocomplete="off"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();searchEditor(0)}"
+    >
+    <button type="button" class="refresh-btn" onclick="searchEditor(0)">Search</button>
+    <button type="button" class="refresh-btn" onclick="searchEditor(-1)">Previous</button>
+    <button type="button" class="refresh-btn" onclick="searchEditor(1)">Next</button>
+    <span id="editor-search-count">0 results</span>
+</div>
+
 
                 <textarea
                     id="code-editor"

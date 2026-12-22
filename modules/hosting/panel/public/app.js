@@ -1179,6 +1179,129 @@ function ensureCodeEditor() {
     });
 }
 
+
+let editorSearchMatches = [];
+let editorSearchIndex = -1;
+let editorSearchQuery = '';
+let editorSearchMarks = [];
+
+function clearEditorSearchMarks() {
+    editorSearchMarks.forEach(mark => mark.clear());
+    editorSearchMarks = [];
+}
+
+function renderEditorSearchMarks() {
+    if (!codeEditorInstance) return;
+
+    clearEditorSearchMarks();
+
+    const doc = codeEditorInstance.getDoc();
+
+    editorSearchMatches.forEach((position, index) => {
+        const from = doc.posFromIndex(position);
+        const to = doc.posFromIndex(position + editorSearchQuery.length);
+
+        const mark = codeEditorInstance.markText(from, to, {
+            className: index === editorSearchIndex
+                ? 'lunex-search-active'
+                : 'lunex-search-match'
+        });
+
+        editorSearchMarks.push(mark);
+    });
+}
+
+function deleteEditorCode() {
+    if (!codeEditorInstance) {
+        notify('No code is open.');
+        return;
+    }
+
+    if (!confirm('Delete all code from this editor?')) return;
+
+    codeEditorInstance.setValue('');
+    codeEditorInstance.focus();
+
+    clearEditorSearchMarks();
+    editorSearchMatches = [];
+    editorSearchIndex = -1;
+    editorSearchQuery = '';
+
+    const input = $('editor-search-input');
+    const count = $('editor-search-count');
+
+    if (input) input.value = '';
+    if (count) count.textContent = '0 results';
+
+    $('editor-status').textContent = 'Unsaved changes';
+    notify('Editor cleared. Paste your new code and save.');
+}
+
+function searchEditor(direction = 1) {
+    if (!codeEditorInstance) return;
+
+    const input = $('editor-search-input');
+    const count = $('editor-search-count');
+    if (!input || !count) return;
+
+    const query = input.value;
+
+    if (!query) {
+        clearEditorSearchMarks();
+        editorSearchMatches = [];
+        editorSearchIndex = -1;
+        editorSearchQuery = '';
+        count.textContent = '0 results';
+        return;
+    }
+
+    if (query !== editorSearchQuery) {
+        clearEditorSearchMarks();
+
+        editorSearchQuery = query;
+        editorSearchMatches = [];
+        editorSearchIndex = -1;
+
+        const source = codeEditorInstance.getValue().toLowerCase();
+        const term = query.toLowerCase();
+        let position = 0;
+
+        while ((position = source.indexOf(term, position)) !== -1) {
+            editorSearchMatches.push(position);
+            position += term.length;
+        }
+    }
+
+    if (!editorSearchMatches.length) {
+        clearEditorSearchMarks();
+        count.textContent = '0 results';
+        return;
+    }
+
+    if (direction === 0) {
+        editorSearchIndex = 0;
+    } else if (direction > 0) {
+        editorSearchIndex =
+            (editorSearchIndex + 1) % editorSearchMatches.length;
+    } else {
+        editorSearchIndex = editorSearchIndex <= 0
+            ? editorSearchMatches.length - 1
+            : editorSearchIndex - 1;
+    }
+
+    renderEditorSearchMarks();
+
+    const start = editorSearchMatches[editorSearchIndex];
+    const doc = codeEditorInstance.getDoc();
+    const from = doc.posFromIndex(start);
+    const to = doc.posFromIndex(start + query.length);
+
+    codeEditorInstance.scrollIntoView({ from, to }, 120);
+
+    count.textContent =
+        `${editorSearchIndex + 1} / ${editorSearchMatches.length} results`;
+}
+
 async function copyEditorCode() {
     if (!codeEditorInstance) {
         notify('No code is open.');
