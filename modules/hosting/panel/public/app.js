@@ -39,6 +39,101 @@ function notify(message) {
     }, 3000);
 }
 
+
+// ==========================================================
+// LUNEX CUSTOM DIALOG
+// ==========================================================
+
+function lunexDialog(options = {}) {
+    return new Promise(resolve => {
+        const overlay = $('lunex-dialog');
+        const title = $('lunex-dialog-title');
+        const message = $('lunex-dialog-message');
+        const input = $('lunex-dialog-input');
+        const cancel = $('lunex-dialog-cancel');
+        const confirm = $('lunex-dialog-confirm');
+
+        if (!overlay || !title || !message || !input || !cancel || !confirm) {
+            resolve(options.type === 'prompt' ? null : false);
+            return;
+        }
+
+        const type = options.type || 'confirm';
+        let completed = false;
+
+        title.textContent = options.title || (
+            type === 'prompt' ? 'Rename' :
+            type === 'alert' ? 'Notice' : 'Confirm Action'
+        );
+
+        message.textContent = String(options.message || '');
+        input.value = options.defaultValue || '';
+        input.hidden = type !== 'prompt';
+        cancel.hidden = type === 'alert';
+        confirm.textContent = options.confirmText || (
+            type === 'alert' ? 'OK' :
+            type === 'prompt' ? 'Save' : 'Confirm'
+        );
+        cancel.textContent = options.cancelText || 'Cancel';
+
+        function finish(value) {
+            if (completed) return;
+            completed = true;
+            overlay.hidden = true;
+            resolve(value);
+        }
+
+        confirm.onclick = () => {
+            finish(type === 'prompt' ? input.value : true);
+        };
+
+        cancel.onclick = () => {
+            finish(type === 'prompt' ? null : false);
+        };
+
+        overlay.onclick = event => {
+            if (event.target === overlay) {
+                finish(type === 'prompt' ? null : false);
+            }
+        };
+
+        input.onkeydown = event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                finish(input.value);
+            }
+            if (event.key === 'Escape') finish(null);
+        };
+
+        overlay.hidden = false;
+
+        if (type === 'prompt') input.focus();
+        else confirm.focus();
+    });
+}
+
+async function lunexConfirm(message) {
+    return await lunexDialog({
+        type: 'confirm',
+        message
+    });
+}
+
+async function lunexPrompt(message, defaultValue = '') {
+    return await lunexDialog({
+        type: 'prompt',
+        message,
+        defaultValue
+    });
+}
+
+async function lunexAlert(message) {
+    await lunexDialog({
+        type: 'alert',
+        message
+    });
+}
+
 async function api(url, options = {}) {
     const response = await fetch(url, {
         ...options,
@@ -116,7 +211,7 @@ function serverCard(server) {
     const name = escapeHTML(server.name || server.id);
 
     return `
-        <article class="server-card">
+        <article class="server-card ${running ? "is-running" : "is-stopped"}">
             <div class="server-top">
                 <div class="server-name">${name}</div>
 
@@ -126,10 +221,22 @@ function serverCard(server) {
             </div>
 
             <div class="server-meta">
-                Type: ${escapeHTML(server.type || '-')}<br>
-                Port: ${escapeHTML(server.port || '-')}<br>
-                PID: ${escapeHTML(server.pid || '-')}<br>
-                Directory: ${escapeHTML(server.directory || '-')}
+                <div class="server-meta-item">
+                    <span class="meta-icon">⚙</span>
+                    <div><small>SERVER TYPE</small><strong>${escapeHTML(server.type || '-')}</strong></div>
+                </div>
+                <div class="server-meta-item">
+                    <span class="meta-icon">⇄</span>
+                    <div><small>PORT</small><strong>${escapeHTML(server.port || '-')}</strong></div>
+                </div>
+                <div class="server-meta-item">
+                    <span class="meta-icon">⌘</span>
+                    <div><small>PROCESS ID</small><strong>${escapeHTML(server.pid || '-')}</strong></div>
+                </div>
+                <div class="server-meta-item directory-meta">
+                    <span class="meta-icon">▣</span>
+                    <div><small>DIRECTORY</small><strong>${escapeHTML(server.directory || '-')}</strong></div>
+                </div>
             </div>
 
             <div class="server-actions">
@@ -233,7 +340,7 @@ async function serverAction(action, id) {
             return;
         }
 
-        const enteredName = prompt(
+        const enteredName = await lunexPrompt(
             'Enter new server name:',
             server.name || server.id
         );
@@ -278,13 +385,13 @@ async function serverAction(action, id) {
             return;
         }
 
-        if (!confirm(
+        if (!await lunexConfirm(
             `Remove server ${id} from LUNEX Hosting Panel?\n\n` +
             'Only the panel registration will be removed.\n' +
             'Project files and source code will not be deleted.'
         )) return;
 
-    } else if (!confirm(`Are you sure you want to ${action} ${id}?`)) {
+    } else if (!await lunexConfirm(`Are you sure you want to ${action} ${id}?`)) {
         return;
     }
 
@@ -566,6 +673,12 @@ function switchPage(page) {
 
     if (!pages.includes(page)) return;
 
+    const mobileMenu = $('mobile-nav-menu');
+    const mobileToggle = $('mobile-nav-toggle');
+    if (mobileMenu) mobileMenu.hidden = true;
+    if (mobileToggle) mobileToggle.setAttribute('aria-expanded', 'false');
+
+
     const activeToolTab =
         document.querySelector('[data-tool-tab].active')?.dataset.toolTab
         || 'commands';
@@ -708,6 +821,11 @@ function renderBreadcrumb() {
     });
 
     container.innerHTML = html;
+
+    const backButton = $('file-back-btn');
+    if (backButton) {
+        backButton.disabled = parts.length === 0;
+    }
 }
 
 
@@ -1119,7 +1237,7 @@ async function extractZip(name) {
         return;
     }
 
-    if (!confirm(
+    if (!await lunexConfirm(
         `Extract "${name}" into the current directory?\n\n` +
         `Location: /${currentPath}`
     )) return;
@@ -1211,13 +1329,13 @@ function renderEditorSearchMarks() {
     });
 }
 
-function deleteEditorCode() {
+async function deleteEditorCode() {
     if (!codeEditorInstance) {
         notify('No code is open.');
         return;
     }
 
-    if (!confirm('Delete all code from this editor?')) return;
+    if (!await lunexConfirm('Delete all code from this editor?')) return;
 
     codeEditorInstance.setValue('');
     codeEditorInstance.focus();
@@ -1547,7 +1665,7 @@ async function fileNameSubmit() {
 // ==========================================================
 
 async function renameFile(oldName) {
-    const newName = prompt('Enter the new name:', oldName);
+    const newName = await lunexPrompt('Enter the new name:', oldName);
 
     if (newName === null || newName.trim() === '') return;
 
@@ -1590,7 +1708,7 @@ async function renameFile(oldName) {
 // ==========================================================
 
 async function deleteFile(name) {
-    if (!confirm(
+    if (!await lunexConfirm(
         `Delete "${name}"?\n\nThis action cannot be undone.`
     )) return;
 
@@ -1617,6 +1735,16 @@ async function deleteFile(name) {
 // ==========================================================
 // BREADCRUMB NAVIGATION
 // ==========================================================
+
+function navigateFileBack() {
+    if (!currentPath) return;
+
+    const parts = currentPath.split('/').filter(Boolean);
+    parts.pop();
+    currentPath = parts.join('/');
+
+    fileLoad();
+}
 
 function navigateBreadcrumb(index) {
     if (index === -1) {
@@ -1884,7 +2012,7 @@ async function commandDelete(id) {
         item => String(item.id) === String(id)
     );
 
-    if (!confirm(`Delete command "${command?.name || id}"?`)) {
+    if (!await lunexConfirm(`Delete command "${command?.name || id}"?`)) {
         return;
     }
 
@@ -1932,7 +2060,7 @@ async function commandRun(id) {
         return;
     }
 
-    if (!confirm(
+    if (!await lunexConfirm(
         `Execute "${command.name}"?\n\n` +
         'This command will run locally with Termux user permissions.'
     )) return;
@@ -2185,7 +2313,7 @@ async function startupInstall() {
         return;
     }
 
-    if (!confirm(
+    if (!await lunexConfirm(
         `Run the install command for server "${id}"?`
     )) return;
 
@@ -2233,6 +2361,24 @@ async function startupInstall() {
 // ==========================================================
 
 function bindEvents() {
+    const mobileToggle = $('mobile-nav-toggle');
+    const mobileMenu = $('mobile-nav-menu');
+
+    mobileToggle?.addEventListener('click', event => {
+        event.stopPropagation();
+        if (!mobileMenu) return;
+        mobileMenu.hidden = !mobileMenu.hidden;
+        mobileToggle.setAttribute('aria-expanded', String(!mobileMenu.hidden));
+    });
+
+    document.addEventListener('click', event => {
+        if (!mobileMenu || !mobileToggle) return;
+        if (!mobileMenu.contains(event.target) && !mobileToggle.contains(event.target)) {
+            mobileMenu.hidden = true;
+            mobileToggle.setAttribute('aria-expanded', 'false');
+        }
+    });
+
     $('server-type')?.addEventListener('change', updateEntryField);
 
     document.querySelectorAll('.nav-item').forEach(button => {
@@ -2749,7 +2895,7 @@ async function aiStart() {
         await aiLoad();
     } catch (error) {
         aiSetStatus('Start failed', 'error');
-        alert(error.message);
+        await lunexAlert(error.message);
         await aiLoad();
     }
 }
@@ -2764,7 +2910,7 @@ async function aiStop() {
         await aiLoad();
     } catch (error) {
         aiSetStatus('Stop failed', 'error');
-        alert(error.message);
+        await lunexAlert(error.message);
     }
 }
 
@@ -2809,7 +2955,7 @@ async function aiSend() {
 }
 
 async function aiClearHistory() {
-    if (!confirm('Clear all AI conversation history?')) return;
+    if (!await lunexConfirm('Clear all AI conversation history?')) return;
 
     try {
         await api('/api/ai/history/clear', {
@@ -2821,7 +2967,7 @@ async function aiClearHistory() {
         aiRenderMessages();
         aiSetStatus('History cleared', 'ready');
     } catch (error) {
-        alert(error.message);
+        await lunexAlert(error.message);
     }
 }
 
