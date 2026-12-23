@@ -420,7 +420,20 @@ hosting_start() {
     # Load environment variables for this server.
     hosting_load_environment "$id" || return 1
 
-    : > "$log_file"
+    touch "$log_file"
+
+    local project_log="$directory/lunex-console.log"
+
+    if [[ -L "$project_log" ]] ||
+        { [[ -e "$project_log" ]] && [[ ! -f "$project_log" ]]; }; then
+        hosting_error "File log project tidak valid."
+        return 1
+    fi
+
+    touch "$project_log" || {
+        hosting_error "Tidak dapat membuat file log project."
+        return 1
+    }
 
     (
         cd "$directory" || exit 1
@@ -432,16 +445,16 @@ hosting_start() {
             signature="$startup_command"
 
             nohup bash -lc "$startup_command" \
-                >> "$log_file" 2>&1 </dev/null &
+                > >(tee -a "$project_log" "$log_file" >/dev/null) 2>&1 </dev/null &
 
         elif [[ "$type" == "node" ]]; then
             nohup env PORT="$port" HOST="0.0.0.0" \
                 "${server_command[@]}" \
-                >> "$log_file" 2>&1 </dev/null &
+                > >(tee -a "$project_log" "$log_file" >/dev/null) 2>&1 </dev/null &
 
         else
             nohup "${server_command[@]}" \
-                >> "$log_file" 2>&1 </dev/null &
+                > >(tee -a "$project_log" "$log_file" >/dev/null) 2>&1 </dev/null &
         fi
 
         echo "$!" > "$pid_file"
@@ -739,7 +752,7 @@ hosting_panel_start() {
     fi
 
     rm -f "$pid_file"
-    : > "$log_file"
+    touch "$log_file"
 
     nohup node "$panel_file" >> "$log_file" 2>&1 </dev/null &
     pid=$!

@@ -11,6 +11,8 @@ let activeConsoleId = null;
 
 let fileServerId = '';
 let currentPath = '';
+let fileSelectionMode = false;
+let selectedFileItems = new Set();
 let editingFile = '';
 let fileNameAction = 'file';
 let uploadBusy = false;
@@ -940,10 +942,28 @@ function renderFiles(files) {
         const isZip = !isDirectory && !isSymlink && isZipFile(file.name);
         const [icon, label] = fileIcon(file.name, file.type);
         const size = isDirectory ? 'Folder' : formatSize(file.size);
+        const modified = file.modified
+            ? new Date(file.modified).toLocaleString('id-ID', {
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            })
+            : 'Unknown date';
 
         return `
-            <article class="file-row premium-file-row"
+            <article class="file-row premium-file-row ${fileSelectionMode ? 'is-selectable' : ''}"
                 data-search-name="${name.toLowerCase()}">
+
+                ${fileSelectionMode && !isSymlink ? `
+                    <input class="file-select-check"
+                        type="checkbox"
+                        data-file-select="${name}"
+                        aria-label="Select ${name}"
+                        ${selectedFileItems.has(file.name) ? 'checked' : ''}>
+                ` : ''}
 
                 <button class="file-name premium-file-name"
                     data-file-open="${name}"
@@ -956,6 +976,7 @@ function renderFiles(files) {
                     <span class="file-name-info">
                         <strong>${name}</strong>
                         <small>${label}</small>
+                        <small class="file-modified">Modified: ${modified}</small>
                     </span>
                 </button>
 
@@ -1031,6 +1052,96 @@ function formatSize(bytes) {
     }
 
     return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function updateFileSelectionControls() {
+    const toggle = $('file-select-toggle');
+    const selectAll = $('file-select-all');
+    const compress = $('file-compress-btn');
+    const cancel = $('file-select-cancel');
+
+    if (toggle) toggle.hidden = fileSelectionMode;
+    if (selectAll) selectAll.hidden = !fileSelectionMode;
+    if (compress) compress.hidden = !fileSelectionMode;
+    if (cancel) cancel.hidden = !fileSelectionMode;
+
+    if (compress) {
+        compress.textContent = `Compress ZIP (${selectedFileItems.size})`;
+        compress.disabled = selectedFileItems.size === 0;
+    }
+}
+
+function fileToggleSelection() {
+    if (!fileServerId) {
+        notify('Select a server first.');
+        return;
+    }
+
+    fileSelectionMode = true;
+    selectedFileItems.clear();
+    updateFileSelectionControls();
+    fileLoad();
+}
+
+function fileCancelSelection() {
+    fileSelectionMode = false;
+    selectedFileItems.clear();
+    updateFileSelectionControls();
+    fileLoad();
+}
+
+function fileSelectAll() {
+    document.querySelectorAll('#file-list [data-file-select]').forEach(input => {
+        input.checked = true;
+        selectedFileItems.add(input.dataset.fileSelect);
+    });
+    updateFileSelectionControls();
+}
+
+async function compressSelectedFiles() {
+    if (!fileServerId || !selectedFileItems.size) {
+        notify('Select at least one file or folder.');
+        return;
+    }
+
+    if (selectedFileItems.size > 500) {
+        notify('You can select up to 500 items.');
+        return;
+    }
+
+    let name = await lunexPrompt('Enter ZIP archive name:', 'archive.zip');
+    if (name === null) return;
+
+    name = name.trim();
+    if (!name) {
+        notify('ZIP filename cannot be empty.');
+        return;
+    }
+
+    if (!/\.zip$/i.test(name)) name += '.zip';
+
+    try {
+        const data = await api(
+            `/api/files/${encodeURIComponent(fileServerId)}`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    action: 'compress',
+                    path: currentPath,
+                    name,
+                    files: Array.from(selectedFileItems)
+                })
+            }
+        );
+
+        notify(data.message || `ZIP "${name}" created successfully.`);
+        fileSelectionMode = false;
+        selectedFileItems.clear();
+        updateFileSelectionControls();
+        await fileLoad();
+    } catch (error) {
+        notify(`Compression failed: ${error.message}`);
+    }
 }
 
 async function fileLoad() {
@@ -2450,6 +2561,17 @@ function bindEvents() {
 
     $('file-upload-input')?.addEventListener('change', event => {
         uploadFiles(event.target.files);
+    });
+
+    $('file-list')?.addEventListener('change', event => {
+        const checkbox = event.target.closest('[data-file-select]');
+        if (!checkbox) return;
+
+        const name = checkbox.dataset.fileSelect;
+        if (checkbox.checked) selectedFileItems.add(name);
+        else selectedFileItems.delete(name);
+
+        updateFileSelectionControls();
     });
 
     $('file-list')?.addEventListener('click', event => {

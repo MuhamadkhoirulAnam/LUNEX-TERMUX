@@ -1317,6 +1317,154 @@ function extractZip(id, relativePath, archiveName) {
     };
 }
 
+
+// ==========================================================
+// COMPRESS ZIP
+// ==========================================================
+
+function compressZip(id, relativePath, archiveName, selectedFiles) {
+    const name = validateItemName(archiveName);
+
+    if (!/\.zip$/i.test(name)) {
+        throw new Error('ZIP filename must end with .zip.');
+    }
+
+    if (!Array.isArray(selectedFiles) || !selectedFiles.length) {
+        throw new Error('Select at least one file or folder.');
+    }
+
+    if (selectedFiles.length > 500) {
+        throw new Error('You can select up to 500 items.');
+    }
+
+    const directory = getSafePath(id, relativePath);
+
+    if (!fs.statSync(directory).isDirectory()) {
+        throw new Error('Invalid compression directory.');
+    }
+
+    const archive = getSafePath(id, path.join(relativePath || '', name));
+
+    if (fs.existsSync(archive)) {
+        throw new Error('A file with that ZIP name already exists.');
+    }
+
+    const names = [];
+    const seen = new Set();
+
+    for (const item of selectedFiles) {
+        const itemName = validateItemName(item);
+        if (seen.has(itemName)) continue;
+        seen.add(itemName);
+
+        const target = getSafePath(
+            id,
+            path.join(relativePath || '', itemName)
+        );
+
+        if (!fs.existsSync(target)) {
+            throw new Error(`Selected item not found: ${itemName}`);
+        }
+
+        const stats = fs.lstatSync(target);
+
+        if (stats.isSymbolicLink() || (!stats.isFile() && !stats.isDirectory())) {
+            throw new Error(`Unsupported or protected item: ${itemName}`);
+        }
+
+        names.push(itemName);
+    }
+
+    const script = [
+        'import os, sys, json, zipfile, tempfile',
+        'base = os.path.realpath(sys.argv[1])',
+        'archive = os.path.abspath(sys.argv[2])',
+        'selected = json.loads(sys.argv[3])',
+        'total = 0',
+        'entries = []',
+        'seen = set()',
+        'def inside(p):',
+        '    return os.path.commonpath([base, os.path.realpath(p)]) == base',
+        'for name in selected:',
+        '    if not name or name in (".", "..") or "/" in name or chr(92) in name:',
+        '        raise SystemExit("Invalid selected item.")',
+        '    source = os.path.join(base, name)',
+        '    if os.path.islink(source) or not inside(source):',
+        '        raise SystemExit("Symbolic links are not allowed.")',
+        '    if os.path.isfile(source):',
+        '        paths = [(source, name, False)]',
+        '    elif os.path.isdir(source):',
+        '        paths = []',
+        '        for root, dirs, files in os.walk(source, followlinks=False):',
+        '            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]',
+        '            files = [f for f in files if not os.path.islink(os.path.join(root, f))]',
+        '            rel = os.path.relpath(root, base).replace(os.sep, "/")',
+        '            paths.append((root, rel + "/", True))',
+        '            for f in files:',
+        '                full = os.path.join(root, f)',
+        '                paths.append((full, os.path.relpath(full, base).replace(os.sep, "/"), False))',
+        '    else:',
+        '        raise SystemExit("Unsupported selected item.")',
+        '    for full, arc, isdir in paths:',
+        '        if not inside(full):',
+        '            raise SystemExit("Path outside server directory.")',
+        '        if not isdir:',
+        '            total += os.path.getsize(full)',
+        '            if total > 500 * 1024 * 1024:',
+        '                raise SystemExit("Selected data exceeds 500 MB.")',
+        '        if arc not in seen:',
+        '            seen.add(arc)',
+        '            entries.append((full, arc, isdir))',
+        '            if len(entries) > 10000:',
+        '                raise SystemExit("Too many archive entries.")',
+        'if os.path.exists(archive):',
+        '    raise SystemExit("ZIP file already exists.")',
+        'fd, temp = tempfile.mkstemp(prefix=".lunex-zip-", dir=base)',
+        'os.close(fd)',
+        'reserved = False',
+        'try:',
+        '    with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:',
+        '        for full, arc, isdir in entries:',
+        '            z.writestr(arc, "") if isdir else z.write(full, arc)',
+        '    fd = os.open(archive, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)',
+        '    os.close(fd)',
+        '    reserved = True',
+        '    os.replace(temp, archive)',
+        'except Exception:',
+        '    if reserved and os.path.exists(archive): os.unlink(archive)',
+        '    raise',
+        'finally:',
+        '    if os.path.exists(temp): os.unlink(temp)',
+        'print("ZIP_OK")'
+    ].join('\n');
+
+    const args = ['-c', script, directory, archive, JSON.stringify(names)];
+
+    let result = spawnSync('python', args, {
+        encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024
+    });
+
+    if (result.error && result.error.code === 'ENOENT') {
+        result = spawnSync('python3', args, {
+            encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024
+        });
+    }
+
+    if (result.error) {
+        throw new Error('Python is not installed. Run: pkg install python');
+    }
+
+    if (result.status !== 0) {
+        throw new Error((result.stderr || result.stdout || 'ZIP compression failed.').trim().slice(0, 1000));
+    }
+
+    return {
+        success: true,
+        message: `ZIP "${name}" created successfully.`,
+        output: (result.stdout || '').trim()
+    };
+}
+
 // ==========================================================
 // FILE ACTIONS
 // ==========================================================
@@ -1329,6 +1477,10 @@ function handleFileAction(id, body) {
 
     if (action === 'extract') {
         return extractZip(id, relativePath, body.name);
+    }
+
+    if (action === 'compress') {
+        return compressZip(id, relativePath, body.name, body.files);
     }
 
     if (action === 'create') {

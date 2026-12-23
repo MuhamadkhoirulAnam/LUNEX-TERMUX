@@ -243,6 +243,10 @@
                     <button class="primary-btn" onclick="fileCreate('file')">+ New File</button>
                     <button class="primary-btn" onclick="fileCreate('folder')">+ New Folder</button>
                     <button class="primary-btn" onclick="fileChooseUpload()">↑ Upload Files</button>
+                    <button class="refresh-btn" id="file-select-toggle" onclick="fileToggleSelection()">☑ Select Items</button>
+                    <button class="refresh-btn" id="file-select-all" onclick="fileSelectAll()" hidden>Select All</button>
+                    <button class="primary-btn" id="file-compress-btn" onclick="compressSelectedFiles()" hidden>Compress ZIP</button>
+                    <button class="refresh-btn" id="file-select-cancel" onclick="fileCancelSelection()" hidden>Cancel</button>
                     <button class="refresh-btn" onclick="fileLoad()">↻ Refresh</button>
                 </div>
 
